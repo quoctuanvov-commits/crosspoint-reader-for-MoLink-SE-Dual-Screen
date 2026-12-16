@@ -123,6 +123,7 @@ class ActivityManager {
   bool remoteShortcut(bool readerMenu);
   bool handleForcedRefresh();
   bool skipLoopDelay() const;
+  std::string currentActivityName() const;
   ScreenshotInfo getScreenshotInfo() const;
   void prepareForSleep();
 

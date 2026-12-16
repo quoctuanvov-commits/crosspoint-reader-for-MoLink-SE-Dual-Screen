@@ -24,11 +24,85 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#include "components/DashboardRenderer.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#include "util/DashboardData.h"
+#include "util/OledStatusController.h"
+
+bool HomeActivity::isDashboardHome() const { return SETTINGS.uiTheme == CrossPointSettings::DASHBOARD; }
+
+void HomeActivity::syncOledFocus() const {
+  const int count = getMenuItemCount();
+  if (count <= 0) return;
+  const int clampedIdx = std::clamp(selectorIndex, 0, count - 1);
+  if (isDashboardHome()) {
+    const char* label = "Đọc tiếp";
+    switch (static_cast<dashboardRenderer::Action>(clampedIdx)) {
+      case dashboardRenderer::Action::ResumeBook:
+        label = recentBooks.empty() ? "Thư viện" : "Đọc tiếp";
+        break;
+      case dashboardRenderer::Action::BrowseFiles:
+        label = "Tệp";
+        break;
+      case dashboardRenderer::Action::Library:
+        label = "Thư viện";
+        break;
+      case dashboardRenderer::Action::SyncWeather:
+        label = "Thời tiết";
+        break;
+      case dashboardRenderer::Action::FileTransfer:
+        label = "Truyền";
+        break;
+      case dashboardRenderer::Action::Settings:
+        label = "Cài đặt";
+        break;
+      default:
+        break;
+    }
+    oledController.setHomeFocus(label, static_cast<uint8_t>(clampedIdx), static_cast<uint8_t>(count));
+    return;
+  }
+
+  if (clampedIdx < static_cast<int>(recentBooks.size())) {
+    const std::string& title = recentBooks[clampedIdx].title;
+    oledController.setHomeFocus(title.empty() ? "Đọc tiếp" : title.c_str(), static_cast<uint8_t>(clampedIdx),
+                                static_cast<uint8_t>(count));
+    return;
+  }
+
+  const int menuIdx = clampedIdx - static_cast<int>(recentBooks.size());
+  const char* label = "Trang chủ";
+  switch (indexToMenuItem(menuIdx, slotItem())) {
+    case HomeMenuItem::FILE_BROWSER:
+      label = "Tệp";
+      break;
+    case HomeMenuItem::LIBRARY:
+      label = "Thư viện";
+      break;
+    case HomeMenuItem::PLUGINS:
+      label = "Tiện ích";
+      break;
+    case HomeMenuItem::OPDS_BROWSER:
+      label = "OPDS";
+      break;
+    case HomeMenuItem::FILE_TRANSFER:
+      label = "Truyền";
+      break;
+    case HomeMenuItem::SETTINGS_MENU:
+      label = "Cài đặt";
+      break;
+    default:
+      break;
+  }
+  oledController.setHomeFocus(label, static_cast<uint8_t>(clampedIdx), static_cast<uint8_t>(count));
+}
 
 int HomeActivity::getMenuItemCount() const {
+  if (isDashboardHome()) {
+    return static_cast<int>(dashboardRenderer::Action::COUNT);
+  }
   int count = 4;  // File Browser, Library, File transfer, Settings
   if (!recentBooks.empty()) {
     count += recentBooks.size();
@@ -279,7 +353,7 @@ void HomeActivity::onEnter() {
     coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
     if (!coverGridUi) LOG_ERR("HOME", "OOM: cover grid UI; using standard home");
   }
-  loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
+  loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : (isDashboardHome() ? 1 : metrics.homeRecentBooksCount));
   hasContinueReading = !recentBooks.empty();
   if (coverGridUi) {
     fillCoverGridFromLibrary();
@@ -290,21 +364,45 @@ void HomeActivity::onEnter() {
                        : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
                                                             : CoverGridHomeUi::SlotTab::NONE,
                        hasContinueReading);
+  } else if (isDashboardHome()) {
+    continueReadingProgress = hasContinueReading ? loadBookProgressBp(recentBooks.front().path) : -1;
   } else if (hasContinueReading &&
              (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
     continueReadingProgress = loadBookProgress(recentBooks.front().path);
   }
 
-  const auto base = static_cast<int>(recentBooks.size());
-  selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
+  if (isDashboardHome()) {
+    switch (initialMenuItem) {
+      case HomeMenuItem::FILE_BROWSER:
+        selectorIndex = static_cast<int>(dashboardRenderer::Action::BrowseFiles);
+        break;
+      case HomeMenuItem::LIBRARY:
+        selectorIndex = static_cast<int>(dashboardRenderer::Action::Library);
+        break;
+      case HomeMenuItem::FILE_TRANSFER:
+        selectorIndex = static_cast<int>(dashboardRenderer::Action::FileTransfer);
+        break;
+      case HomeMenuItem::SETTINGS_MENU:
+        selectorIndex = static_cast<int>(dashboardRenderer::Action::Settings);
+        break;
+      default:
+        selectorIndex = static_cast<int>(dashboardRenderer::Action::ResumeBook);
+        break;
+    }
+  } else {
+    const auto base = static_cast<int>(recentBooks.size());
+    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
+  }
 
-  // Trigger first update
+  // Trigger first update and sync focused item to OLED
+  syncOledFocus();
   requestUpdate();
 }
 
 void HomeActivity::onExit() {
   Activity::onExit();
 
+  oledController.clearHomeFocus();
   coverGridUi.reset();
 
   // Free the stored cover buffer if any
@@ -353,6 +451,40 @@ void HomeActivity::loop() {
   const auto& metrics = UITheme::getInstance().getMetrics();
 
   auto activateSelection = [this] {
+    if (isDashboardHome()) {
+      dashboardStatusBanner.clear();
+      switch (static_cast<dashboardRenderer::Action>(selectorIndex)) {
+        case dashboardRenderer::Action::ResumeBook:
+          if (!recentBooks.empty()) {
+            onRecentBookSelected(recentBooks[0].path);
+          } else {
+            onLibraryOpen();
+          }
+          break;
+        case dashboardRenderer::Action::BrowseFiles:
+          onFileBrowserOpen();
+          break;
+        case dashboardRenderer::Action::Library:
+          onLibraryOpen();
+          break;
+        case dashboardRenderer::Action::SyncWeather: {
+          GUI.drawPopup(renderer, "Đang đồng bộ thời tiết...");
+          const bool ok = dashboardData::syncWeatherAndTime(false);
+          dashboardStatusBanner = ok ? "Đã cập nhật thời tiết & giờ!" : "Không kết nối được Wi-Fi/mạng";
+          requestUpdate();
+          break;
+        }
+        case dashboardRenderer::Action::FileTransfer:
+          onFileTransferOpen();
+          break;
+        case dashboardRenderer::Action::Settings:
+          onSettingsOpen();
+          break;
+        default:
+          break;
+      }
+      return;
+    }
     if (selectorIndex < recentBooks.size()) {
       onRecentBookSelected(recentBooks[selectorIndex].path);
       return;
@@ -386,25 +518,46 @@ void HomeActivity::loop() {
   // next/previous cycle is for the classic list home only.
   if (!coverGridUi) {
     buttonNavigator.onNext([this, menuCount] {
+      dashboardStatusBanner.clear();
       selectorIndex = ButtonNavigator::nextIndex(selectorIndex, menuCount);
+      syncOledFocus();
       requestUpdate();
     });
 
     buttonNavigator.onPrevious([this, menuCount] {
+      dashboardStatusBanner.clear();
       selectorIndex = ButtonNavigator::previousIndex(selectorIndex, menuCount);
+      syncOledFocus();
       requestUpdate();
     });
   }
 
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up) {
+    dashboardStatusBanner.clear();
     selectorIndex = ButtonNavigator::nextIndex(selectorIndex, menuCount);
+    syncOledFocus();
     requestUpdate();
     return;
   }
   if (swipe == MappedInputManager::SwipeDir::Down) {
+    dashboardStatusBanner.clear();
     selectorIndex = ButtonNavigator::previousIndex(selectorIndex, menuCount);
+    syncOledFocus();
     requestUpdate();
+    return;
+  }
+
+  if (isDashboardHome()) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      ++quoteSalt;
+      dashboardStatusBanner = "Đã đổi câu nói mới";
+      requestUpdate();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      activateSelection();
+    }
     return;
   }
 
@@ -440,6 +593,7 @@ void HomeActivity::loop() {
         idx = (idx + count + dir) % count;
       }
       selectorIndex = base + idx;
+      syncOledFocus();
       requestUpdate();
     };
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up},
@@ -514,6 +668,21 @@ void HomeActivity::render(RenderLock&&) {
   const Rect content = UITheme::getInstance().getContentArea(renderer);
 
   renderer.clearScreen();
+  if (isDashboardHome()) {
+    const RecentBook* book = recentBooks.empty() ? nullptr : &recentBooks[0];
+    auto st = dashboardRenderer::collectState(book, continueReadingProgress, quoteSalt, false);
+    st.selectedIndex = static_cast<uint8_t>(std::clamp(selectorIndex, 0, getMenuItemCount() - 1));
+    st.statusBanner = dashboardStatusBanner;
+    dashboardRenderer::render(renderer, st, false);
+    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+                                                                   : HalDisplay::FAST_REFRESH);
+    firstRenderDone = true;
+    if (!recentsLoaded && !recentsLoading) {
+      recentsLoading = true;
+      loadRecentCovers(140);
+    }
+    return;
+  }
   if (coverGridUi) {
     const auto drawGrid = [&] {
       renderer.clearScreen();

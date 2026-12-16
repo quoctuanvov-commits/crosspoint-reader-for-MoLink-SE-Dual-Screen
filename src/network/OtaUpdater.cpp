@@ -19,7 +19,27 @@
 #include "FirmwareFlasher.h"
 
 namespace {
+#if FREEINK_DEVICE_MOLINK_SE
+#ifndef MOLINK_SE_RELEASE_VERSION
+#define MOLINK_SE_RELEASE_VERSION "0.1"
+#endif
+constexpr char latestReleaseUrl[] =
+    "https://api.github.com/repos/quoctuanvov-commits/crosspoint-reader-for-MoLink-SE-Dual-Screen/releases/latest";
+
+bool parseSemver(const char* version, int& major, int& minor, int& patch) {
+  major = 0;
+  minor = 0;
+  patch = 0;
+  if (!version) return false;
+  while (*version != '\0' && (*version < '0' || *version > '9')) {
+    ++version;
+  }
+  if (*version == '\0') return false;
+  return sscanf(version, "%d.%d.%d", &major, &minor, &patch) >= 1;
+}
+#else
 constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+#endif
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
@@ -38,6 +58,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
   ReleaseJsonParser& releaseParser = *releaseParserPtr;
   releaseParser.setFirmwareAssetName("");
+#if !FREEINK_DEVICE_MOLINK_SE
   // Each board updates from crosspoint-<version>-<device>.bin. The combined
   // C3 image uses x3-x4; other asset suffixes match their firmware board tag.
   const bool isX4 = board_tag::boardNameLen() == 2 && memcmp(board_tag::boardName(), "x4", 2) == 0;
@@ -46,6 +67,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
     snprintf(assetSuffix, sizeof(assetSuffix), "-%.*s", static_cast<int>(board_tag::boardNameLen()),
              board_tag::boardName());
   }
+#endif
   char assetName[48] = {};
   bool assetNameSet = false;
   const bool ok = HttpDownloader::fetchUrl(latestReleaseUrl, [&](const uint8_t* data, size_t len) {
@@ -54,7 +76,15 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
       releaseParser.feed(reinterpret_cast<const char*>(data + offset), 1);
       offset++;
       if (releaseParser.foundTag()) {
+#if FREEINK_DEVICE_MOLINK_SE
+        const char* tag = releaseParser.getTagName();
+        constexpr char kPrefix[] = "molink-se-";
+        constexpr size_t kPrefixLen = sizeof(kPrefix) - 1;
+        const char* verPart = (strncmp(tag, kPrefix, kPrefixLen) == 0) ? (tag + kPrefixLen) : tag;
+        snprintf(assetName, sizeof(assetName), "crosspoint-molink-se-%s.bin", verPart);
+#else
         snprintf(assetName, sizeof(assetName), "crosspoint-%s%s.bin", releaseParser.getTagName(), assetSuffix);
+#endif
         releaseParser.setFirmwareAssetName(assetName);
         assetNameSet = true;
       }
@@ -92,6 +122,28 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
 }
 
 bool OtaUpdater::isUpdateNewer() const {
+#if FREEINK_DEVICE_MOLINK_SE
+  if (!updateAvailable || latestVersion.empty()) {
+    return false;
+  }
+  const char* currentVersion = MOLINK_SE_RELEASE_VERSION;
+  if (latestVersion == currentVersion) {
+    return false;
+  }
+  int currentMajor = 0, currentMinor = 0, currentPatch = 0;
+  int latestMajor = 0, latestMinor = 0, latestPatch = 0;
+  if (!parseSemver(latestVersion.c_str(), latestMajor, latestMinor, latestPatch) ||
+      !parseSemver(currentVersion, currentMajor, currentMinor, currentPatch)) {
+    return false;
+  }
+  if (latestMajor != currentMajor) return latestMajor > currentMajor;
+  if (latestMinor != currentMinor) return latestMinor > currentMinor;
+  if (latestPatch != currentPatch) return latestPatch > currentPatch;
+  if (strstr(currentVersion, "-rc") != nullptr && strstr(latestVersion.c_str(), "-rc") == nullptr) {
+    return true;
+  }
+  return false;
+#else
   if (!updateAvailable || latestVersion.empty() || latestVersion == CROSSPOINT_VERSION) {
     return false;
   }
@@ -132,6 +184,7 @@ bool OtaUpdater::isUpdateNewer() const {
   }
 
   return false;
+#endif
 }
 
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }

@@ -362,6 +362,15 @@ ScreenshotInfo XtcReaderActivity::getScreenshotInfo() const {
   if (xtc) {
     const std::string t = xtc->getTitle();
     snprintf(info.title, sizeof(info.title), "%s", t.c_str());
+    if (xtc->hasChapters()) {
+      const auto& chapters = xtc->getChapters();
+      const auto chapterIt = std::find_if(chapters.begin(), chapters.end(), [this](const xtc::ChapterInfo& chapter) {
+        return currentPage >= chapter.startPage && currentPage <= chapter.endPage;
+      });
+      if (chapterIt != chapters.end() && !chapterIt->name.empty()) {
+        snprintf(info.chapterTitle, sizeof(info.chapterTitle), "%s", chapterIt->name.c_str());
+      }
+    }
     const uint32_t pageCount = xtc->getPageCount();
     info.totalPages = pageCount;
     uint32_t clampedPage = (pageCount > 0 && currentPage >= pageCount) ? pageCount - 1 : currentPage;

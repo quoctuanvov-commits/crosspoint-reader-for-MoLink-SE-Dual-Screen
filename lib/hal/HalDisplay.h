@@ -78,6 +78,9 @@ class HalDisplay {
   void setInverted(bool inverted);
   bool isInverted() const;
 
+  void setFlipped180(bool flipped);
+  bool isFlipped180() const;
+
   // Power management
   void deepSleep();
   // How light the panel's four image gray levels look (black, dark, light, white; 0-255).

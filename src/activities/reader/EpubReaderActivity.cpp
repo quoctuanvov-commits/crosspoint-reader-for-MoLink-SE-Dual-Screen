@@ -72,7 +72,8 @@ namespace {
 // this family runs the grayscale anti-aliasing pass, so chrome painted over a
 // fresh page needs the HALF ghost-cleanup and closing re-renders the page.
 bool xteinkClassPanel() {
-  return gpio.isXteinkDevice() || BoardConfig::isX4Pro() || BoardConfig::isX4Classic() || BoardConfig::isEegoA4();
+  return gpio.isXteinkDevice() || BoardConfig::isX4Pro() || BoardConfig::isX4Classic() || BoardConfig::isEegoA4() ||
+         BoardConfig::isMolinkSe();
 }
 
 constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
@@ -2673,13 +2674,8 @@ void EpubReaderActivity::renderStatusBar() const {
       textYOffset += UITheme::getInstance().getMetrics().statusBarVerticalMargin;
     }
   } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::CHAPTER_TITLE) {
-    // The lookup reads book.bin; a page render draws the bar several times.
-    if (statusTitleSpine != currentSpineIndex && epub) {
-      const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-      statusTitle = tocIndex != -1 ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
-      statusTitleSpine = currentSpineIndex;
-    }
-    title = epub ? statusTitle : tr(STR_UNNAMED);
+    // Cache the TOC lookup so page repaints and OLED ticks avoid repeated SD card reads.
+    title = epub ? resolvedChapterTitle() : tr(STR_UNNAMED);
   } else if (sb.titleMode == CrossPointSettings::STATUS_BAR_TITLE::BOOK_TITLE) {
     title = epub ? epub->getTitle() : "";
   }
@@ -2707,14 +2703,45 @@ bool EpubReaderActivity::usesToolbarMenu() const {
   return SETTINGS.readerMenuStyle == CrossPointSettings::READER_MENU_TOOLBAR;
 }
 
-std::string EpubReaderActivity::currentChapterTitle() const {
-  if (!epub) return "";
-  const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (tocIndex != -1) {
-    return epub->getTocItem(tocIndex).title;
+const std::string& EpubReaderActivity::resolvedChapterTitle() const {
+  if (!epub) {
+    statusTitle.clear();
+    statusTitleSpine = -1;
+    statusTitlePage = -1;
+    statusTitleHasToc = false;
+    statusTitleHasSubChapters = false;
+    return statusTitle;
   }
-  return tr(STR_UNNAMED);
+  const int page = section ? section->currentPage : nextPageNumber;
+  if (statusTitleSpine != currentSpineIndex) {
+    const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
+    statusTitleHasSubChapters = false;
+    std::string rawTitle = (tocIndex != -1) ? epub->getTocItem(tocIndex).title : "";
+    if (tocIndex != -1 && tocIndex + 1 < epub->getTocItemsCount()) {
+      const auto nextToc = epub->getTocItem(tocIndex + 1);
+      statusTitleHasSubChapters = (nextToc.spineIndex == currentSpineIndex && !nextToc.anchor.empty());
+    }
+    statusTitleHasToc = !rawTitle.empty();
+    statusTitle = statusTitleHasToc ? std::move(rawTitle) : tr(STR_UNNAMED);
+    statusTitleSpine = currentSpineIndex;
+    statusTitlePage = -1;
+  }
+  if (statusTitleHasSubChapters && (!section || !section->isBuilding()) && statusTitlePage != page) {
+    const int pageTocIndex =
+        section ? section->getTocIndexForPage(page) : epub->getTocIndexForSpineIndex(currentSpineIndex);
+    if (pageTocIndex != -1) {
+      std::string subTitle = epub->getTocItem(pageTocIndex).title;
+      if (!subTitle.empty()) {
+        statusTitle = std::move(subTitle);
+        statusTitleHasToc = true;
+      }
+    }
+    statusTitlePage = page;
+  }
+  return statusTitle;
 }
+
+std::string EpubReaderActivity::currentChapterTitle() const { return resolvedChapterTitle(); }
 
 std::string EpubReaderActivity::textRowName(int row) const {
   return row >= 0 && row < kTextRowCount ? I18N.get(kTextRowNames[row]) : "";
@@ -3641,6 +3668,10 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
   if (epub) {
     snprintf(info.title, sizeof(info.title), "%s", epub->getTitle().c_str());
     info.spineIndex = currentSpineIndex;
+    const std::string& chapter = resolvedChapterTitle();
+    if (statusTitleHasToc && !chapter.empty()) {
+      snprintf(info.chapterTitle, sizeof(info.chapterTitle), "%s", chapter.c_str());
+    }
   }
   // With the section released (reader left from the chapter list), the saved position stands in.
   const ChapterPosition position = chapterPosition();

@@ -16,7 +16,7 @@ uint32_t readLe32(const uint8_t* p) {
 }
 }  // namespace
 
-int loadBookProgress(const std::string& path) {
+int loadBookProgressBp(const std::string& path) {
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
     const auto cache = Epub::findCachePath(path, "/.crosspoint");
@@ -33,7 +33,7 @@ int loadBookProgress(const std::string& path) {
     if (Txt::isTxtOrMd(path) && !Txt::validateCache(path, cache, first)) return -1;
     const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page) / total, 0.0f, 1.0f) : 0;
     const float progress = (float(before) + fraction * float(through - before)) / float(bookSize);
-    return std::clamp(static_cast<int>(progress * 100 + 0.5f), 0, 100);
+    return std::clamp(static_cast<int>(progress * 10000.0f + 0.5f), 0, 10000);
   }
   if (FsHelpers::hasXtcExtension(path)) {
     auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
@@ -48,8 +48,13 @@ int loadBookProgress(const std::string& path) {
     if (!xtc->load()) return -1;
     const uint32_t page = readLe32(data);
     if (xtc->getPageCount() == 0) return -1;
-    if (page >= xtc->getPageCount()) return 100;
-    return xtc->calculateProgress(page);
+    if (page >= xtc->getPageCount()) return 10000;
+    return std::clamp(xtc->calculateProgress(page) * 100, 0, 10000);
   }
   return -1;
+}
+
+int loadBookProgress(const std::string& path) {
+  const int bp = loadBookProgressBp(path);
+  return bp < 0 ? -1 : std::clamp((bp + 50) / 100, 0, 100);
 }

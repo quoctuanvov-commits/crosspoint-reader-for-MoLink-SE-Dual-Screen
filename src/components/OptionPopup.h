@@ -294,6 +294,8 @@ class OptionPopup {
   }
 
   bool isActive() const { return active; }
+  int selected() const { return selectedIndex.load(); }
+  int optionCount() const { return static_cast<int>(ownedStrings.size()); }
   const char* optionLabel(int index) const { return ownedStrings[index].c_str(); }
 
   // Close without firing the callback (the surface under the popup is going

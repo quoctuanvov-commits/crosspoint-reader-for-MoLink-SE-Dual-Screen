@@ -86,6 +86,12 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_FRONTLIGHT:
           homeAction = HomeButtonAction::ToggleFrontlight;
           break;
+        case CrossPointSettings::PWR_ROTATE_180:
+          homeAction = HomeButtonAction::Rotate180;
+          break;
+        case CrossPointSettings::PWR_HOME:
+          homeAction = HomeButtonAction::Home;
+          break;
       }
     }
   } else {
@@ -136,16 +142,20 @@ bool MappedInputManager::isNavDirectionSwapped() const {
 }
 
 bool MappedInputManager::areSidePageButtonsSwapped() const {
+  bool swapped = false;
   switch (renderer.getOrientation()) {
     case GfxRenderer::Portrait:
-      return false;
+      swapped = false;
+      break;
     case GfxRenderer::PortraitInverted:
-      return true;
+      swapped = true;
+      break;
     case GfxRenderer::LandscapeClockwise:
     case GfxRenderer::LandscapeCounterClockwise:
-      return SETTINGS.sideButtonFollowOrientation;
+      swapped = SETTINGS.sideButtonFollowOrientation != 0;
+      break;
   }
-  return false;
+  return swapped ^ (SETTINGS.screenFlip180 != 0);
 }
 
 MappedInputManager::Button MappedInputManager::mapScreenDirection(const Button button) const {
@@ -197,11 +207,11 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
       // Logical Right maps to user-configured front button.
       return (gpio.*fn)(SETTINGS.frontButtonRight);
     case Button::Up:
-      // Side buttons remain fixed for Up/Down.
-      return (gpio.*fn)(HalGPIO::BTN_UP);
+      // Side buttons flip vertically when the device is held 180 degrees upside down.
+      return (gpio.*fn)(SETTINGS.screenFlip180 ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
     case Button::Down:
-      // Side buttons remain fixed for Up/Down.
-      return (gpio.*fn)(HalGPIO::BTN_DOWN);
+      // Side buttons flip vertically when the device is held 180 degrees upside down.
+      return (gpio.*fn)(SETTINGS.screenFlip180 ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
     case Button::Power:
       // Power button bypasses remapping.
       return (gpio.*fn)(HalGPIO::BTN_POWER);
@@ -437,7 +447,7 @@ bool MappedInputManager::wasHomeGesture() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (remoteInput.button == RemoteButton::Home) return true;
 #endif
-  return gpio.hasHomeKey() ? homeAction == HomeButtonAction::Home : wasBottomEdgeUpSwipe();
+  return homeAction == HomeButtonAction::Home || (!gpio.hasHomeKey() && wasBottomEdgeUpSwipe());
 }
 
 bool MappedInputManager::wasLightPanelGesture() const { return wasTopEdgeDownSwipe(); }

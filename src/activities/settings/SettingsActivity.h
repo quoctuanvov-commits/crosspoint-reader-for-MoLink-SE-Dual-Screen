@@ -214,6 +214,7 @@ class SettingsActivity final : public UiListActivity {
 
   void rebuildSettings();
   void rebuildRowItems();
+  void syncOledPreview() const;
   void toggleSelectedSetting();
   void openSleepTimeoutPicker();
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
@@ -231,5 +232,11 @@ class SettingsActivity final : public UiListActivity {
   SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
                    ControlsGroup controlsGroup = ControlsGroup::Root);
   void onEnter() override;
+  void onExit() override;
+  void loop() override;
   void render(RenderLock&& lock) override;
+
+  static std::string sectionPreviewSummary(SettingsSection section,
+                                           ControlsGroup controlsGroup = ControlsGroup::Root,
+                                           size_t* outCount = nullptr);
 };

@@ -1,42 +1,51 @@
-# CrossPoint Reader
+# CrossPoint Reader — MoLink SE Dual Screen
 
-[![Fund contributors](https://img.shields.io/badge/%F0%9F%91%91_Fund_contributors-royalty.dev-BB953A?style=for-the-badge&labelColor=1a1a1a)](https://app.royalty.dev/crosspoint-reader/crosspoint-reader)
+> Open-source firmware fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) tailored specifically for the **MoLink SE Dual Screen** (`墨龄 SE 双屏版`), using the [quoctuanvov-commits/freeink-sdk](https://github.com/quoctuanvov-commits/freeink-sdk) hardware SDK (`molink-se-custom` branch).
+>
+> **Unofficial community project — not affiliated with or endorsed by MoLink (MoLing) Project or any device manufacturer.**
 
-CrossPoint is open-source e-reader firmware - community-built, fully hackable, free forever. It's maintained by a growing community of developers and readers who believe your device should do what you want - not what a manufacturer decided for you.
+Community-built, customizable e-reader firmware — bringing CrossPoint's EPUB/XTC/TXT reading engine, custom Home Dashboard, Vietnamese typography, dual-screen OLED HUD, and wireless workflows to the **MoLink SE Dual Screen**.
 
-### Now running on:
+## Hardware Compatibility (READ FIRST)
 
-- **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4, Boox Picco and the Waveshare ESP32-S3-ePaper-3.97 dev board.
-- **ESP32C61-based** OnePage Reader
+> [!CAUTION]
+> **Flash this firmware ONLY on the exact MoLink SE Dual Screen hardware listed below.**
+> Flashing onto incompatible devices (such as **MoLink Standard** single-screen without OLED, other unknown board revisions, or Xteink devices) will fail to boot or leave the screen blank and buttons unresponsive.
 
-Check [our Devices page](https://crosspointreader.com/devices) for the full list.
+| Component | Supported Hardware Specification (`molink_se`) |
+| :--- | :--- |
+| **Model** | **MoLink SE Dual Screen** (`ESP32-S3-N16R8`, 16 MB Quad Flash + 8 MB OPI PSRAM) |
+| **Main E-Ink Display** | `4.26"` `800×480` `SSD1677` on SPI (`SCLK=11, MOSI=12, CS=10, DC=9, RST=8, BUSY=7`) |
+| **Secondary OLED** | `256×64` `SSD1362` mono/dual-plane OLED on SPI (`SCLK=14, MOSI=13, CS=17, DC=15, RST=16`) |
+| **Buttons** | 3 side buttons (`UP=GPIO2, MID/CONFIRM=GPIO0, DOWN=GPIO1`) + `POWER=GPIO4` |
+| **Storage** | 4-bit SDMMC microSD (`CLK=41, CMD=40, D0=48, D1=47, D2=38, D3=39, TF_PWR=42 active-LOW`) |
+| **Sensors / Power** | I2C (`SDA=5, SCL=6`): `BQ25890` PMIC/charger, `PCF8563`/`HT8563` RTC, `LIS2DH12` IMU, `FUSB302B` |
+| **Touch / Frontlight / Audio** | None (`NO_TOUCH`, `NO_FRONTLIGHT`, `NO_AUDIO`) |
 
-![CrossPoint Reader running on Xteink device](./docs/images/cover.jpg)
+## MoLink SE Dual Screen Highlights
 
-> If you're planning to buy an Xteink device, consider purchasing an **X3/X4 Developer Edition** through https://crosspointreader.com. CrossPoint receives a small share of each sale, helping fund development costs.
+- **Secondary `SSD1362` OLED HUD**: live clock, Vietnamese Lunar Calendar (`LunarCalendar`), Wi-Fi & Bluetooth page-turner status icons, charging bolt + battery %, focused Home icon preview, Settings sub-menu marquee, and 15-second Reader chapter marquee on book open or chapter change.
+- **Custom Home Dashboard**: reading cover, progress %, speed (`tr/p`), remaining time estimate, Solar + Vietnamese Lunar calendar countdowns, Open-Meteo weather, daily reading goal streak, and quotes.
+- **Built-in Open-License Typography**: ships with SIL OFL `Noto Sans` (reader) and UFL `Ubuntu` (UI), with full Vietnamese and Latin support out of the box. Add any preferred `.ttf`, `.otf`, `.ttc`, or `.cpfont` font to your SD card or bake your own into the ROM.
+- **Controls & Auto-Flip**: `LIS2DH12` 180° opposite-hand portrait auto-flip (never switches to landscape), double-press `POWER` to return Home, long-press `POWER` menu (Restart / Power Off / Sleep), double-press `MID/CONFIRM` Back, and sequential `/sleep/*.bmp` sleep wallpapers.
 
-## What can CrossPoint do?
+---
+
+## Core CrossPoint Features
 
 - **Reader engine**: EPUB 2/3 rendering with embedded-style option, image handling, hyphenation, kerning, adaptive table layouts, native CJK ruby annotations, chapter navigation, footnotes, bookmarks, dictionary lookups ([StarDict](docs/dictionary.md)), go-to-percent, auto page turn, orientation control, focus reading, KOReader progress sync and more.
 
 - **Various formats**: native handling for `.epub`, `.xtc/.xtch`, `.txt`, and `.bmp`.
 
-- **Touch reading**: follow EPUB links and look up words in the dictionary on touch-enabled devices.
-
-- **Highlights and clippings**: highlight text in EPUBs and save excerpts as clippings. Use the reader menu on button devices, or hold a word and drag the selection handles on touch devices. Look up selected words or phrases in the dictionary. Enable Sync Clippings to sync saved excerpts through a compatible CrossPoint Sync server. See [Clippings and Highlights](USER_GUIDE.md#53-clippings-and-highlights).
+- **Highlights and clippings**: save excerpts as clippings via the reader menu. Enable Sync Clippings to sync saved excerpts through a compatible CrossPoint Sync server. See [Clippings and Highlights](USER_GUIDE.md#53-clippings-and-highlights).
 
 - **Screenshots.**
 
 - **Custom fonts**: install your favorite fonts on the SD card.
 
-- **Tilt page turn (X3 and Sticky)**.
-
 - **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
 
-- **Display calibration (EEGO A4)**. Open Settings → Display → Calibrate Display. Keep the reader on while it takes three readings. The screen can fade for about 35 seconds. If calibration fails, the reader keeps the previous setting.
-
-- **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
+- **USB Drive mode**: access the microSD card directly as a USB mass-storage drive over USB-C.
 
 - **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
@@ -66,156 +75,118 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 ---
 
-## USB-locked devices (Xteink Unlocker)
+## Install Firmware
 
-Some Xteink units purchased from third-party stores (e.g. AliExpress) ship with USB flashing locked from the factory.
-If your device is locked, you will need to use the **Xteink Unlocker** tool available at
-https://crosspointreader.com/#unlock-tool before you can flash CrossPoint.
+> [!IMPORTANT]
+> **Stock MoLink SE firmware is proprietary and has no official public download link.** Back up the full 16 MB SPI flash before flashing anything so you can always restore stock firmware later.
 
-**You do not need this tool if you bought your device directly from xteink.com.** Those units are not locked.
+### 1. Prerequisites
 
-**Not sure if your device is locked?** Power it on, connect the USB-C cable, and try flashing via the web flasher first (see
-[Install firmware](#install-firmware) below). If the browser's serial device picker does not show your device, try a different
-USB port or browser before assuming the device is locked. Only reach for the unlocker if the device still doesn't appear.
-
-> ### ⚠️ WARNING: READ THIS BEFORE USING THE UNLOCKER ⚠️
-> 
-> **The only officially supported firmwares in the unlock tool are CrossPoint and CrossInk.**
-> 
-> Flashing any other firmware on a USB-locked device may **permanently brick the device** or leave it **permanently
-> stuck on that firmware with no recovery path**. Once USB flashing is re-locked, your only way back is via OTA, and if
-> the firmware you flashed doesn't support OTA, **there is no way out**.
-
-## Install firmware
-
-### Web installer (recommended)
-
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Go to https://crosspointreader.com/#flash-tools, select your device (X3, X4, Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono), and choose an official CrossPoint release.
-
-### Web installer (specific version)
-
-1. Connect your device to your computer via USB-C and wake/unlock the device
-2. Download the firmware file for your device from [Releases](https://github.com/crosspoint-reader/crosspoint-reader/releases), or compile yourself.
-3. Go to https://crosspointreader.com/#flash-tools, select your device, click "Custom .bin" and upload the firmware file.
-
-### Revert to Official Firmware
-
-To revert to the official firmware, you can also flash the latest official firmware using https://crosspointreader.com/#flash-tools.
-
-### Command line
-
-1. Install [`esptool`](https://github.com/espressif/esptool):
+Install [`esptool`](https://github.com/espressif/esptool):
 
 ```bash
 pip install esptool
 ```
 
-2. Download the firmware file for your device from the [releases page](https://github.com/crosspoint-reader/crosspoint-reader/releases).
-3. Connect your device via USB-C.
-4. Find the device port. On Linux, run `dmesg` after connecting. On macOS:
+Connect the MoLink SE Dual Screen to your computer over **USB-C** (power the device on) and find its serial port:
+- **macOS**: `/dev/cu.usbmodem*` (`ls /dev/cu.usb*`)
+- **Linux**: `/dev/ttyACM0` (or check `dmesg`)
+- **Windows**: `COMx` in Device Manager
+
+> **Bootloader tip**: If the port doesn't respond or fails to connect, hold the **Middle / Confirm (`GPIO0`)** button while plugging in USB-C (or tapping Power/Reset), then release to stay in ESP32-S3 Download Mode.
+
+### 2. Back Up Stock 16 MB Flash (Strongly Recommended)
 
 ```bash
-log stream --predicate 'subsystem == "com.apple.iokit"' --info
+esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 read-flash 0x0 0x1000000 molink_se_stock_16mb_backup.bin
 ```
 
-5. Flash an X3 or X4:
+### 3. First-Time Flash (Replacing Stock Firmware)
+
+Download **`crosspoint-molink-se-v*.factory.bin`** from [GitHub Releases](https://github.com/quoctuanvov-commits/crosspoint-reader-for-MoLink-SE-Dual-Screen/releases) and flash at offset **`0x0`**:
 
 ```bash
-esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
+esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x0 crosspoint-molink-se-v0.1.factory.bin
 ```
 
-   Flash an Xteink X4Pro, Seeed reTerminal Sticky, or M5PaperMono:
+> [!WARNING]
+> **Why `.factory.bin` at `0x0` is required for first-time installs:**
+> - Flashing the app-only `.bin` at `0x0` will **fail to boot** (it has no bootloader or partition table).
+> - Flashing the app-only `.bin` at `0x10000` over stock can still **boot back into the old stock OS** if stock `otadata` (`0xe000`) pointed to `app1` (`0x650000`). `.factory.bin` flashes bootloader, partition table, `otadata` (`app0`), and firmware together cleanly.
 
-```bash
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x10000 /path/to/firmware.bin
-```
+### 4. Upgrading an Existing CrossPoint Install
 
-### Manual
+Once CrossPoint for MoLink SE is already running, update via:
+- **Wi-Fi OTA**: **Settings → System → Check for updates**
+- **SD Card**: copy `crosspoint-molink-se-v*.bin` to your microSD card and select it in **Settings → System → SD Firmware Update**
+- **USB app-only** (writes `0x10000` without wiping NVS):
+  ```bash
+  esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10000 crosspoint-molink-se-v0.1.bin
+  ```
 
-See [Development quick start](#development-quick-start) below.
+See [MOLINK_SE.md](./MOLINK_SE.md) for SD card customization (`/sleep/`, `/dashboard/*`) and troubleshooting.
 
 ---
 
-## Custom SD-card fonts
+## Adding Custom Fonts (SD Card or Baked into Firmware)
 
-On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
+The firmware uses SIL OFL `Noto Sans` and UFL `Ubuntu` by default (full Vietnamese + Latin coverage). You can add any font you like (such as Literata, Lora, Bookerly, etc.) using either method below:
 
-On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
+### Option A: Add Fonts on the SD Card (Recommended, No Reflash Needed)
 
-To make `.cpfont` files:
+1. **Copy directly to microSD (`/.fonts/` or `/fonts/`)**:
+   Because the MoLink SE Dual Screen has 8 MB PSRAM, copy `.ttf`, `.otf`, or `.ttc` files (or `.cpfont` packs for faster rendering) into `/fonts/<FontName>/` or `/.fonts/<FontName>/` on your microSD card.
+   *(Or start **File Transfer** via Wi-Fi and upload `.ttf`/`.otf`/`.cpfont` in the web UI **Fonts** tab, or browse online fonts in **Settings → Reader → Manage Fonts**.)*
+2. **Activate on the reader**:
+   Open **Settings → Reader → Font Family** and pick your added font. See [./docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for style/weight file naming, or convert fonts to `.cpfont` locally with `lib/EpdFont/scripts/fontconvert_sdcard.py`.
 
-1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
-2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
-3. Download the generated `.cpfont` files.
-4. Copy them to your SD card under `/fonts/YourFont/` (or `/.fonts/YourFont/` to hide the folder).
-5. Select the font on the device from the font settings.
+### Option B: Embed Your Own Default Font into the ROM (From Source)
 
-Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` script unmodified, so output matches a local host build.
+1. Place your `.ttf`/`.otf` font files in a subfolder under `lib/EpdFont/builtinFonts/source/` (verify the font's license allows redistribution if publishing your build).
+2. Update `lib/EpdFont/scripts/convert-builtin-fonts.sh` to point the `notosans_*` (reader) and/or `ubuntu_*` (UI) rules at your font files and run:
+   ```bash
+   ./lib/EpdFont/scripts/convert-builtin-fonts.sh
+   ```
+3. Update `STR_NOTO_SANS` in `lib/I18n/translations/*.yaml` if desired, then rebuild and flash with `pio run -e molink_se -t upload`.
 
 ---
 
 ## Documentation
 
+- [MoLink SE Dual Screen Guide](./MOLINK_SE.md)
 - [User Guide](./USER_GUIDE.md)
 - [Web server usage](./docs/webserver.md)
 - [Web server endpoints](./docs/webserver-endpoints.md)
 - [Project scope](./SCOPE.md)
-- [Contributing docs](./docs/contributing/README.md)
-- [Touch and UI development](./docs/contributing/touch-and-ui.md) - how to build new screens on the FreeInkUI activity bases (UiListActivity and friends), plus build envs for the non-Xteink touch devices
 
 ---
 
-## Development quick start
+## Build from Source
 
 ### Prerequisites
 
 - [pioarduino PlatformIO Core](https://github.com/pioarduino/platformio-core) or [VS Code + pioarduino IDE](https://github.com/pioarduino/pioarduino-vscode-ide)
 - Python 3.8+
-- `clang-format` 21
-- USB-C cable supporting data transfer
+- USB-C data cable
 
 ### Setup
 
 ```bash
-git clone --recursive https://github.com/crosspoint-reader/crosspoint-reader
-cd crosspoint-reader
+git clone --recursive -b molink-se-custom https://github.com/quoctuanvov-commits/crosspoint-reader-for-MoLink-SE-Dual-Screen.git
+cd crosspoint-reader-for-MoLink-SE-Dual-Screen
 
 # if cloned without --recursive:
 git submodule update --init --recursive
 ```
 
-### Nix/NixOS
-
-Nix/NixOS users can enter the development shell with either `nix develop` (flakes) or `nix-shell`:
+### Build & flash (`molink_se`)
 
 ```bash
-nix develop -f nix
-# or
-nix-shell nix
+pio run -e molink_se
+pio run -e molink_se -t upload
 ```
 
-To flash a connected ESP32-C3 device, enable PlatformIO's udev rules in your NixOS configuration:
-
-```nix
-services.udev.packages = with pkgs; [ platformio-core.udev ];
-```
-
-After rebuilding the system configuration, reconnect the device or reload udev rules.
-
-### Build / flash / monitor
-
-```bash
-pio run --target upload
-```
-
-### Contributor pre-PR checks
-
-```bash
-./bin/clang-format-fix
-pio check -e default
-pio run -e default
-```
+Build outputs are generated at `.pio/build/molink_se/firmware.factory.bin` (`0x0`) and `.pio/build/molink_se/firmware.bin` (`0x10000`).
 
 ### Debugging
 
@@ -302,4 +273,4 @@ Want to build your own device? Be sure to check out the [Silkscreen](https://sil
 
 ---
 
-CrossPoint Reader is **not affiliated with Xteink or any device manufacturer**.
+CrossPoint Reader is an **unofficial community project and is not affiliated with MoLink (MoLing) Project, Xteink, or any device manufacturer**.

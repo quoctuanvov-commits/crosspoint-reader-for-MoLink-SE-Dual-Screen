@@ -19,18 +19,25 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "RecentBooksStore.h"
 #include "activities/reader/ReaderUtils.h"
+#include "components/DashboardRenderer.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
 #include "images/MoonIcon.h"
+#include "util/BookProgress.h"
 
 namespace {
 // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
@@ -805,6 +812,8 @@ void SleepActivity::onEnter() {
       } else {
         return renderCustomSleepScreen();
       }
+    case (CrossPointSettings::SLEEP_SCREEN_MODE::SLEEP_DASHBOARD):
+      return renderDashboardSleepScreen();
     default:
       return renderDefaultSleepScreen();
   }
@@ -861,18 +870,95 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
   return true;
 }
 
-void SleepActivity::renderCustomSleepScreen() const {
-  // /sleep.bmp on the SD root takes priority over both custom sleep directories.
-  if (renderCustomSleepBmp("/sleep.bmp")) return;
+bool selectSequentialSleepFile(const char* firstDirPath, const char* secondDirPath, std::string& selectedPath) {
+  selectedPath.clear();
+  const char* dirPaths[2] = {firstDirPath, secondDirPath};
+  std::vector<std::pair<std::string, std::string>> entries;
+  char name[MAX_SLEEP_FILE_NAME_LEN];
 
+  for (const char* dirPath : dirPaths) {
+    if (!dirPath) continue;
+    auto dir = Storage.open(dirPath);
+    if (!dir || !dir.isDirectory()) continue;
+    while (auto f = findNextSleepCandidate(dir, SleepRecentKind::Standard, name)) {
+      std::string fname(name);
+      std::string fullPath = std::string(dirPath) + "/" + fname;
+      entries.emplace_back(std::move(fname), std::move(fullPath));
+      f.close();
+    }
+    dir.close();
+  }
+  if (entries.empty()) return false;
+
+  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+    if (a.first != b.first) return a.first < b.first;
+    return a.second < b.second;
+  });
+
+  uint32_t nextIdx = 0;
+  {
+    HalFile idxFile;
+    if (Storage.openFileForRead("SLP", "/.crosspoint/sleep_seq.txt", idxFile)) {
+      char buf[24] = {};
+      const size_t n = idxFile.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+      idxFile.close();
+      if (n > 0) {
+        buf[n] = '\0';
+        nextIdx = static_cast<uint32_t>(std::strtoul(buf, nullptr, 10));
+      }
+    }
+  }
+
+  for (size_t offset = 0; offset < entries.size(); ++offset) {
+    const size_t pos = (static_cast<size_t>(nextIdx) + offset) % entries.size();
+    HalFile cand;
+    if (!Storage.openFileForRead("SLP", entries[pos].second, cand)) continue;
+    const bool ok = isValidSleepCandidate(cand, entries[pos].first.c_str());
+    cand.close();
+    if (!ok) continue;
+
+    selectedPath = entries[pos].second;
+    const size_t nextSave = (pos + 1) % entries.size();
+    Storage.mkdir("/.crosspoint");
+    HalFile wf;
+    if (Storage.openFileForWrite("SLP", "/.crosspoint/sleep_seq.txt", wf)) {
+      char outBuf[20];
+      const int len = snprintf(outBuf, sizeof(outBuf), "%zu\n", nextSave);
+      if (len > 0) wf.write(reinterpret_cast<const uint8_t*>(outBuf), static_cast<size_t>(len));
+      wf.close();
+    }
+    LOG_INF("SLP", "Sequential sleep cover [%zu/%zu]: %s", pos + 1, entries.size(), selectedPath.c_str());
+    return true;
+  }
+  return false;
+}
+
+void SleepActivity::renderCustomSleepScreen() const {
   std::string selectedPath;
-  selectRandomSleepFile("/.sleep", "/sleep", SleepRecentKind::Standard, selectedPath);
+#if FREEINK_DEVICE_MOLINK_SE
+  // Prefer the sequential sleep gallery (/.sleep or /sleep) when populated.
+  selectSequentialSleepFile("/.sleep", "/sleep", selectedPath);
   if (!selectedPath.empty()) {
     delay(100);
     if (renderCustomSleepBmp(selectedPath)) return;
   }
+  if (renderCustomSleepBmp("/sleep.bmp")) return;
+#else
+  // /sleep.bmp on the SD root takes priority over both custom sleep directories.
+  if (renderCustomSleepBmp("/sleep.bmp")) return;
 
+  selectSequentialSleepFile("/.sleep", "/sleep", selectedPath);
+  if (!selectedPath.empty()) {
+    delay(100);
+    if (renderCustomSleepBmp(selectedPath)) return;
+  }
+#endif
+
+#if FREEINK_DEVICE_MOLINK_SE
+  renderDashboardSleepScreen();
+#else
   renderDefaultSleepScreen();
+#endif
 }
 
 // Sleep screens paint with kSleepClean: HALF, not
@@ -1196,5 +1282,26 @@ void SleepActivity::renderLastScreenSleepScreen() const {
 
 void SleepActivity::renderBlankSleepScreen() const {
   renderer.clearScreen();
+  renderer.displayBuffer(kSleepClean);
+}
+
+void SleepActivity::renderDashboardSleepScreen() const {
+  const auto& books = RECENT_BOOKS.getBooks();
+  const RecentBook* active = nullptr;
+  int progressBp = -1;
+  if (!APP_STATE.openEpubPath.empty()) {
+    for (const auto& b : books) {
+      if (b.path == APP_STATE.openEpubPath && !RecentBooksStore::isMissing(b)) {
+        active = &b;
+        break;
+      }
+    }
+    progressBp = loadBookProgressBp(APP_STATE.openEpubPath);
+  } else if (!books.empty() && !RecentBooksStore::isMissing(books.front())) {
+    active = &books.front();
+    progressBp = loadBookProgressBp(books.front().path);
+  }
+  const auto st = dashboardRenderer::collectState(active, progressBp, 0, true);
+  dashboardRenderer::render(renderer, st, true);
   renderer.displayBuffer(kSleepClean);
 }

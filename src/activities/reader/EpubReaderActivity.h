@@ -142,9 +142,13 @@ class EpubReaderActivity final : public ReaderActivity {
   int lastSavedSpineIndex = -1;
   int lastSavedPage = -1;
   int lastSavedPageCount = -1;
-  // Chapter title shown in the status bar, cached per spine item.
+  // Chapter title shown in the status bar and OLED HUD, cached per spine (and page for multi-chapter spines).
   mutable int statusTitleSpine = -1;
+  mutable int statusTitlePage = -1;
+  mutable bool statusTitleHasToc = false;
+  mutable bool statusTitleHasSubChapters = false;
   mutable std::string statusTitle;
+  const std::string& resolvedChapterTitle() const;
 
   static constexpr int BUILD_PAGES_PER_CHUNK = 8;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;

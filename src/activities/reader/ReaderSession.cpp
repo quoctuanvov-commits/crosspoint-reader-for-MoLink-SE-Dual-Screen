@@ -27,6 +27,7 @@ void ReaderSession::onRenderComplete(const uint32_t monotonicMs, const int64_t s
         endProgress = anchorProgress;
       }
       duration += contribution;
+      ++pageCount;
       endProgress = std::max(endProgress, progress);
     }
   }
@@ -46,6 +47,7 @@ void ReaderSession::reset() {
   anchorChip = false;
   startChip = false;
   duration = 0;
+  pageCount = 0;
   anchorProgress = 0;
   startProgress = 0;
   endProgress = 0;

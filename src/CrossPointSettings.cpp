@@ -121,6 +121,10 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["longPressMenuFunction"] = longPressMenuFunction;
   doc["shortPwrBtn"] = shortPwrBtn;
   doc["doublePwrBtn"] = doublePwrBtn;
+  if (molinkPwrHomeV2 != 0) doc["molinkPwrHomeV2"] = molinkPwrHomeV2;
+  if (molinkSleepGalleryV1 != 0) doc["molinkSleepGalleryV1"] = molinkSleepGalleryV1;
+  if (molinkSleepGalleryV2 != 0) doc["molinkSleepGalleryV2"] = molinkSleepGalleryV2;
+  doc["screenFlip180"] = screenFlip180;
 
   // Language -- managed by LanguageSelectActivity, not in SettingsList.
   // Stored as ISO code string ("EN", "DE", ...) for stability across enum reorders.
@@ -282,6 +286,24 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
                                      : (doc["doubleClickPwrLight"] | (uint8_t)1) ? (uint8_t)PWR_FRONTLIGHT
                                                                                  : (uint8_t)IGNORE;
   doublePwrBtn = clamp(doc["doublePwrBtn"] | legacyDoublePwrBtn, (uint8_t)SHORT_PWRBTN_COUNT, defaultDoublePwrBtn());
+  molinkPwrHomeV2 = doc["molinkPwrHomeV2"] | (uint8_t)0;
+  molinkSleepGalleryV1 = doc["molinkSleepGalleryV1"] | (uint8_t)0;
+  molinkSleepGalleryV2 = doc["molinkSleepGalleryV2"] | (uint8_t)0;
+#if FREEINK_DEVICE_MOLINK_SE
+  if (molinkPwrHomeV2 == 0) {
+    doublePwrBtn = PWR_HOME;
+    molinkPwrHomeV2 = 1;
+    needsResave = true;
+  }
+  if (molinkSleepGalleryV1 == 0 || molinkSleepGalleryV2 == 0) {
+    sleepScreen = CUSTOM;
+    quickResumeSleepScreen = QUICK_RESUME_NEVER;
+    molinkSleepGalleryV1 = 1;
+    molinkSleepGalleryV2 = 1;
+    needsResave = true;
+  }
+#endif
+  screenFlip180 = clamp(doc["screenFlip180"] | (uint8_t)0, (uint8_t)2, (uint8_t)0);
   if (BoardConfig::hasHomeKey() && doc["homeButtonLongPressAction"].isNull() &&
       !doc["longPressMenuFunction"].isNull()) {
     static constexpr HomeButtonAction LEGACY[] = {HomeButtonAction::Sync,       HomeButtonAction::Ignore,

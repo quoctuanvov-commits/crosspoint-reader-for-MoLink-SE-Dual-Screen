@@ -10,6 +10,7 @@
 #include "SettingsActivity.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "util/OledStatusController.h"
 
 namespace fui = freeink::ui;
 
@@ -28,9 +29,13 @@ SettingsListActivity::SettingsListActivity(GfxRenderer& renderer, MappedInputMan
 void SettingsListActivity::onEnter() {
   UiListActivity::onEnter();
   rebuildRows();
+  if (pendingSection == SettingsSection::End) {
+    syncOledPreview(true);
+  }
 }
 
 void SettingsListActivity::onExit() {
+  oledController.clearMenuPreview();
   UiListActivity::onExit();
   UITheme::getInstance().reload();  // Re-apply theme in case it was changed
 }
@@ -43,6 +48,23 @@ void SettingsListActivity::loop() {
     return;
   }
   UiListActivity::loop();
+  syncOledPreview();
+}
+
+void SettingsListActivity::syncOledPreview(const bool force) {
+  const int idx = nav.selected;
+  if (idx < 0 || idx >= static_cast<int>(SETTINGS_SECTION_COUNT)) return;
+  if (!force && idx == lastSyncedSection_) return;
+  lastSyncedSection_ = idx;
+
+  const auto sec = static_cast<SettingsSection>(idx);
+  const char* title = I18N.get(SETTINGS_SECTION_TITLES[idx]);
+  size_t subCount = 0;
+  const std::string detail = SettingsActivity::sectionPreviewSummary(sec, ControlsGroup::Root, &subCount);
+  char tag[24];
+  snprintf(tag, sizeof(tag), "%u mục", static_cast<unsigned>(subCount));
+  oledController.setMenuPreview(title, detail.c_str(), static_cast<uint8_t>(idx),
+                                static_cast<uint8_t>(SETTINGS_SECTION_COUNT), tag);
 }
 
 // Rebuilds row labels; call when entering and after a section returns (the
@@ -94,13 +116,17 @@ void SettingsListActivity::openSection(const SettingsSection section) {
   }
   startActivityForResult(std::move(activity), [this](const ActivityResult&) {
     rebuildRows();
+    syncOledPreview(true);
     // A theme change inside the section must restyle this screen too.
     resetUi();
     requestUpdate();
   });
 }
 
-void SettingsListActivity::onBackButton() { onGoHome(); }
+void SettingsListActivity::onBackButton() {
+  oledController.clearMenuPreview();
+  onGoHome();
+}
 
 void SettingsListActivity::drawChrome() {
   const auto& metrics = UITheme::getInstance().getMetrics();

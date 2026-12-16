@@ -88,6 +88,7 @@ void ActivityManager::renderTaskLoop() {
       // Night mode is a global output polarity applied to every activity.
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
+      display.setFlipped180(SETTINGS.screenFlip180 != 0);
       const uint32_t renderingVisit = screenVisit;
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
@@ -475,6 +476,8 @@ bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
 bool ActivityManager::handleForcedRefresh() { return currentActivity && currentActivity->handleForcedRefresh(); }
 
 bool ActivityManager::skipLoopDelay() const { return currentActivity && currentActivity->skipLoopDelay(); }
+
+std::string ActivityManager::currentActivityName() const { return currentActivity ? currentActivity->name : ""; }
 
 ScreenshotInfo ActivityManager::getScreenshotInfo() const {
   if (currentActivity) {

@@ -5,8 +5,8 @@
 class PowerButtonClickInput {
  public:
   enum class Click { None, Single, Double };
-  static constexpr uint32_t DOUBLE_CLICK_MS = 500;
-  static constexpr uint32_t MAX_CLICK_HOLD_MS = 300;
+  static constexpr uint32_t DOUBLE_CLICK_MS = 650;
+  static constexpr uint32_t MAX_CLICK_HOLD_MS = 350;
   static constexpr uint32_t MAX_SINGLE_CLICK_HOLD_MS = 400;
 
   Click update(uint32_t now, bool pressed, bool released, uint32_t heldMs) {
@@ -22,7 +22,7 @@ class PowerButtonClickInput {
       reset();
       return Click::Single;
     }
-    if (pending && now - clickedAt > DOUBLE_CLICK_MS) {
+    if (pending && !pressed && now - clickedAt > DOUBLE_CLICK_MS) {
       pending = released;
       clickedAt = now;
       return Click::Single;

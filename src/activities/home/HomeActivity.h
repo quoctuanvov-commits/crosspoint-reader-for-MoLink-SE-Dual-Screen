@@ -44,6 +44,10 @@ class HomeActivity final : public Activity {
   std::vector<RecentBook> recentBooks;
   const HomeMenuItem initialMenuItem;
   const bool cleanInitialRefresh;
+  uint16_t quoteSalt = 0;
+  std::string dashboardStatusBanner;
+  bool isDashboardHome() const;
+  void syncOledFocus() const;
 
   // Convert HomeMenuItem to menu index (used in onEnter)
   static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot) {

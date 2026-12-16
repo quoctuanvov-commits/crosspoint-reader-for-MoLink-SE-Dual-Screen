@@ -178,7 +178,8 @@ void AboutActivity::onEnter() {
   rowValues_[ITEM_TOUCH] = touch ? touch : "No";
   rowValues_[ITEM_FRONTLIGHT] = Frontlight.present() ? "Yes" : "No";
   rowValues_[ITEM_RTC] = halClock.isAvailable() ? "Yes" : "No";
-  rowValues_[ITEM_IMU] = halTiltSensor.isAvailable() ? "Yes" : "No";
+  rowValues_[ITEM_IMU] =
+      halTiltSensor.isAvailable() ? "Yes" : (halTiltSensor.hasAccelerometer() ? "Accel" : "No");
   uint8_t mac[6] = {0};
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);

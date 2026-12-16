@@ -10,6 +10,7 @@
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
+#include <HalOled.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <HalSystem.h>
@@ -20,6 +21,7 @@
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
 #include <WiFi.h>
+#include <Wire.h>
 #include <XteinkDetect.h>
 #ifdef CROSSPOINT_PACKED_BUILTIN_FONTS
 #include <BuiltinFontsShared.generated.h>
@@ -61,7 +63,10 @@
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
+#include "util/DashboardData.h"
+#include "util/OledStatusController.h"
 #include "util/PluginEvents.h"
+#include "util/PowerMenu.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
 #include "util/TaskWatchdog.h"
@@ -84,6 +89,7 @@ FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
 static unsigned long allowSleepAt = 0;
+PowerMenu powerMenu;
 
 // Debug hook: CMD:WIFI:<ssid>:<password> over serial joins WiFi and starts
 // the web server directly, bypassing on-device button navigation. Useful for
@@ -549,6 +555,16 @@ static void syncBookOnSleep(const bool allowNetwork) {
   syncEngine::syncOnSleep();
 }
 
+static void maybeRefreshWeatherWhileWifiUp() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  const auto cached = dashboardData::loadCachedWeather();
+  const int64_t now = trustedtime::trustedNow();
+  if (cached.valid && cached.fetchedAt > 0 && now > cached.fetchedAt && (now - cached.fetchedAt) < 7200) {
+    return;
+  }
+  dashboardData::fetchAndCacheWeather(dashboardData::loadConfig(false));
+}
+
 #if FREEINK_DEVICE_PICCO
 // Charge strip along the bottom of the retained sleep screen.
 static void drawSleepChargeStrip(const bool charging, const uint16_t percent) {
@@ -608,6 +624,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
   deliverSleepPluginEvents(bluetoothStopped);
+  maybeRefreshWeatherWhileWifiUp();
 
   const bool isQuickResumeSleep =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
@@ -629,6 +646,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   }
 
   syncBookOnSleep(bluetoothStopped);
+  maybeRefreshWeatherWhileWifiUp();
 
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.
@@ -644,11 +662,89 @@ void enterDeepSleep(bool fromTimeout = false) {
 #endif
 
   halTiltSensor.deepSleep();
+  halOled.deepSleep();
   display.deepSleep();
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
   powerManager.startDeepSleep(gpio, wakeOnHeldButton);
+}
+
+static bool prepareSystemShutdown(const bool removeSleepFrame) {
+  HalPowerManager::Lock powerLock;
+  deepSleepInProgress = true;
+  const bool storageExclusive = activityManager.requiresExclusiveStorageLoop();
+  if (!storageExclusive) {
+    activityManager.prepareForSleep();
+    trustedtime::note();
+  }
+  Frontlight.setOn(false);
+  bleturner::beforeSleep(2000);
+  if (WiFi.getMode() != WIFI_MODE_NULL) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+  }
+  if (!storageExclusive) {
+    APP_STATE.showBootScreen = true;
+    APP_STATE.lastSleepFromReader = false;
+    APP_STATE.saveToFile();
+    if (removeSleepFrame && Storage.exists(SLEEP_FRAME_FILE)) {
+      Storage.remove(SLEEP_FRAME_FILE);
+    }
+  }
+  return storageExclusive;
+}
+
+void performRestart() {
+  const bool storageExclusive = prepareSystemShutdown(false);
+  {
+    RenderLock lock;
+    display.setInverted(SETTINGS.screenInverted != 0);
+    display.setFlipped180(SETTINGS.screenFlip180 != 0);
+    GUI.drawPopup(renderer, tr(STR_RESTARTING_NOW));
+  }
+  oledController.setOverlayFocus("NGUỒN", tr(STR_RESTARTING_NOW), 0, 1);
+  oledController.tick(renderer, activityManager, storageExclusive);
+  delay(250);
+  halOled.deepSleep();
+  if (!storageExclusive) {
+    Storage.prepareForDeepSleep();
+  }
+  ESP.restart();
+}
+
+void performPowerOff() {
+  const bool storageExclusive = prepareSystemShutdown(true);
+  {
+    RenderLock lock;
+    display.setInverted(false);
+    display.setFlipped180(SETTINGS.screenFlip180 != 0);
+    renderer.clearScreen(0xFF);
+    const int screenW = renderer.getScreenWidth();
+    const int screenH = renderer.getScreenHeight();
+    const int cx = screenW / 2;
+    const int cy = screenH / 2 - 54;
+
+    renderer.fillRoundedRect(cx - 34, cy - 34, 68, 68, 34, Color::Black);
+    renderer.fillRoundedRect(cx - 28, cy - 28, 56, 56, 28, Color::White);
+    renderer.fillRect(cx - 9, cy - 36, 18, 20, false);
+    renderer.fillRect(cx - 3, cy - 38, 6, 30, true);
+
+    const int titleY = cy + 34 + 28;
+    renderer.drawCenteredText(UI_12_FONT_ID, titleY, tr(STR_POWERED_OFF_TITLE), true, EpdFontFamily::BOLD);
+    const int hintY = titleY + renderer.getLineHeight(UI_12_FONT_ID) + 14;
+    renderer.drawCenteredText(UI_10_FONT_ID, hintY, tr(STR_POWER_ON_HINT), true, EpdFontFamily::REGULAR);
+    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+  }
+  oledController.clearOverlayFocus();
+  halTiltSensor.deepSleep();
+  halOled.deepSleep();
+  display.deepSleep();
+  if (!storageExclusive) {
+    Storage.prepareForDeepSleep();
+  }
+  LOG_DBG("MAIN", "Full power-off deep sleep");
+  powerManager.startDeepSleep(gpio, false);
 }
 
 void setupDisplayAndFonts(bool seamless = false) {
@@ -665,6 +761,7 @@ void setupDisplayAndFonts(bool seamless = false) {
   }
 #endif
 
+  display.setFlipped180(SETTINGS.screenFlip180 != 0);
   display.begin(seamless);
   {
     uint8_t levels[4];
@@ -698,6 +795,33 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+
+#if FREEINK_DEVICE_MOLINK_SE
+  // Deselect secondary OLED CS cleanly until halOled.begin() initializes HSPI.
+  pinMode(17, OUTPUT);
+  digitalWrite(17, HIGH);
+  // Enable 5.1k pull-downs on FUSB302B (0x22) so Type-C to Type-C cables enumerate,
+  // and kick BQ25890 (0x6A) ADC conversion so battery voltage reads cleanly.
+  Wire.begin(5, 6, 400000);
+  Wire.beginTransmission(0x22);
+  Wire.write(0x0B);  // POWER: all internal blocks on
+  Wire.write(0x0F);
+  Wire.endTransmission();
+  Wire.beginTransmission(0x22);
+  Wire.write(0x02);  // SWITCHES0: PDWN1 | PDWN2
+  Wire.write(0x03);
+  Wire.endTransmission();
+  Wire.beginTransmission(0x6A);
+  Wire.write(0x02);
+  Wire.endTransmission(false);
+  if (Wire.requestFrom(static_cast<uint8_t>(0x6A), static_cast<uint8_t>(1)) == 1) {
+    const uint8_t reg02 = Wire.read();
+    Wire.beginTransmission(0x6A);
+    Wire.write(0x02);
+    Wire.write(static_cast<uint8_t>(reg02 | 0x80));  // CONV_START
+    Wire.endTransmission();
+  }
+#endif
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
@@ -752,8 +876,9 @@ void setup() {
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
-  const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
-                                                                                     : MappedInputManager::Button::Up;
+  const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic() || BoardConfig::isMolinkSe())
+                                  ? MappedInputManager::Button::Down
+                                  : MappedInputManager::Button::Up;
   // The Picco has no second app slot to flash into (partitions_picco.csv).
   const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
                                     !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
@@ -840,7 +965,7 @@ void setup() {
       // Most devices return to sleep after a USB-powered cold boot.
       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_MOLINK_SE
       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
       // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
       // (its button is behind the PMIC). Metalio also needs native USB available
@@ -874,9 +999,9 @@ void setup() {
                                   ? gpio.isToggleSwitchOn()
                                   : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
   Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
-  // No light to toggle: drop the action so single clicks do not wait for a double click.
+  // No light to toggle: reset to board default (Home on Molink SE, Ignore elsewhere).
   if (!Frontlight.present() && SETTINGS.doublePwrBtn == CrossPointSettings::PWR_FRONTLIGHT) {
-    SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
+    SETTINGS.doublePwrBtn = CrossPointSettings::defaultDoublePwrBtn();
   }
 
   LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
@@ -898,6 +1023,9 @@ void setup() {
   bool cleanInitialHome = false;
 
   setupDisplayAndFonts(resume != BootResume::Splash);
+  if (halOled.begin()) {
+    oledController.begin();
+  }
 
   switch (resume) {
     case BootResume::Silent:
@@ -1001,6 +1129,16 @@ static bool parseSerialNumber(const char* start, const char* end, long& value) {
 }
 #endif
 
+static void applyScreenFlip180(const bool flipped, const char* source) {
+  SETTINGS.screenFlip180 = flipped ? 1 : 0;
+  SETTINGS.saveToFile();
+  display.setFlipped180(flipped);
+  LOG_INF("IMU", "%s 180 flip -> %u", source, SETTINGS.screenFlip180);
+  if (!activityManager.handleForcedRefresh()) {
+    activityManager.requestUpdate();
+  }
+}
+
 void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
@@ -1030,7 +1168,9 @@ void loop() {
     activityManager.loop();
     if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
       lastInputTime = millis();
+      oledController.noteUserActivity();
     }
+    oledController.tick(renderer, activityManager, true);
     idleDisplayWhileAwake();
     if (activityManager.preventAutoSleep()) {
       powerManager.setPowerSaving(false);
@@ -1046,6 +1186,10 @@ void loop() {
 
   // After the exclusive-storage return: it saves settings to the SD card.
   handleSlideSwitch();
+  bool nextFlip = false;
+  if (halTiltSensor.pollAutoFlip180(SETTINGS.autoFlip180 != 0, SETTINGS.screenFlip180 != 0, nextFlip)) {
+    applyScreenFlip180(nextFlip, "Auto");
+  }
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
 
   // Under the render lock, so a step never overlaps the themes' gauge reads.
@@ -1083,6 +1227,102 @@ void loop() {
         uint8_t* buf = display.getFrameBuffer();
         logSerial.write(buf, bufferSize);
         logSerial.printf("SCREENSHOT_END\n");
+      } else if (cmd == "IMU") {
+        float ax = 0.0f, ay = 0.0f, az = 0.0f;
+        const bool ok = halTiltSensor.readAcceleration(ax, ay, az);
+        logSerial.printf("IMU ok=%d hasAccel=%d avail=%d flip180=%u ax=%.3f ay=%.3f az=%.3f\n",
+                         ok ? 1 : 0, halTiltSensor.hasAccelerometer() ? 1 : 0,
+                         halTiltSensor.isAvailable() ? 1 : 0, SETTINGS.screenFlip180, ax, ay, az);
+      } else if (cmd == "OLED" || cmd.startsWith("OLED ")) {
+        const char* args = cmd.length() > 4 ? cmd.c_str() + 5 : "STATUS";
+        halOled.debugRunCommand(args, logSerial);
+      } else if (cmd == "SLEEP" || cmd.startsWith("SLEEP ")) {
+        String arg = cmd.length() > 5 ? cmd.substring(6) : "";
+        arg.trim();
+        arg.toUpperCase();
+        if (arg == "CUSTOM") {
+          SETTINGS.sleepScreen = CrossPointSettings::CUSTOM;
+          SETTINGS.quickResumeSleepScreen = CrossPointSettings::QUICK_RESUME_NEVER;
+          SETTINGS.molinkSleepGalleryV1 = 1;
+          SETTINGS.molinkSleepGalleryV2 = 1;
+          SETTINGS.saveToFile();
+        }
+        auto countDirFiles = [](const char* path) -> int {
+          auto d = Storage.open(path);
+          if (!d || !d.isDirectory()) return 0;
+          int cnt = 0;
+          char n[64] = {};
+          for (auto f = d.openNextFile(); f; f = d.openNextFile()) {
+            if (!f.isDirectory()) {
+              f.getName(n, sizeof(n));
+              if (n[0] != '\0' && n[0] != '.') ++cnt;
+            }
+            f.close();
+          }
+          d.close();
+          return cnt;
+        };
+        char seqBuf[24] = "none";
+        {
+          HalFile sf;
+          if (Storage.openFileForRead("DBG", "/.crosspoint/sleep_seq.txt", sf)) {
+            const size_t n = sf.read(reinterpret_cast<uint8_t*>(seqBuf), sizeof(seqBuf) - 1);
+            sf.close();
+            seqBuf[n] = '\0';
+            size_t len = strlen(seqBuf);
+            while (len > 0 && (seqBuf[len - 1] == '\n' || seqBuf[len - 1] == '\r')) {
+              seqBuf[--len] = '\0';
+            }
+          }
+        }
+        logSerial.printf(
+            "SLEEP mode=%u galleryV1=%u quickResume=%u coverMode=%u filter=%u rootBmp=%d dirSleep=%d dirDotSleep=%d seq=%s\n",
+            SETTINGS.sleepScreen, SETTINGS.molinkSleepGalleryV1, SETTINGS.quickResumeSleepScreen,
+            SETTINGS.sleepScreenCoverMode, SETTINGS.sleepScreenCoverFilter, Storage.exists("/sleep.bmp") ? 1 : 0,
+            countDirFiles("/sleep"), countDirFiles("/.sleep"), seqBuf);
+      } else if (cmd == "TIME" || cmd.startsWith("TIME ")) {
+        String arg = cmd.length() > 4 ? cmd.substring(5) : "";
+        arg.trim();
+        if (arg.length() > 0) {
+          char* endPtr = nullptr;
+          const long long epochVal = strtoll(arg.c_str(), &endPtr, 10);
+          if (endPtr != arg.c_str() && epochVal >= 1704067200LL) {
+            if (arg.indexOf("VN") >= 0 || arg.indexOf("vn") >= 0) {
+              const auto* tbl = timezones::table();
+              const size_t cnt = timezones::count();
+              for (size_t ti = 0; ti < cnt; ++ti) {
+                if (tbl[ti].name && std::strstr(tbl[ti].name, "Hanoi") != nullptr) {
+                  SETTINGS.clockTimezone = static_cast<uint8_t>(ti);
+                  SETTINGS.clockDst = CrossPointSettings::CLOCK_DST_AUTO;
+                  break;
+                }
+              }
+              timezones::applyToClock();
+              SETTINGS.saveToFile();
+            }
+            const bool setOk = halClock.setUtcEpoch(static_cast<time_t>(epochVal));
+            struct tm loc {};
+            const bool locOk = halClock.localTime(loc);
+            logSerial.printf("TIME_SET ok=%d local=%04d-%02d-%02d %02d:%02d:%02d tz=%u(%s)\n", setOk ? 1 : 0,
+                             locOk ? (loc.tm_year + 1900) : 0, locOk ? (loc.tm_mon + 1) : 0,
+                             locOk ? loc.tm_mday : 0, locOk ? loc.tm_hour : 0, locOk ? loc.tm_min : 0,
+                             locOk ? loc.tm_sec : 0, SETTINGS.clockTimezone,
+                             timezones::table()[timezones::activeIndex()].name);
+          } else {
+            logSerial.println("TIME_ERR: invalid epoch");
+          }
+        } else {
+          time_t utcNow = 0;
+          struct tm loc {};
+          const bool uOk = halClock.utcNow(utcNow);
+          const bool lOk = halClock.localTime(loc);
+          logSerial.printf("TIME avail=%d utc=%lld local=%04d-%02d-%02d %02d:%02d:%02d tz=%u(%s) dblPwr=%u shortPwr=%u\n",
+                           halClock.isAvailable() ? 1 : 0, uOk ? static_cast<long long>(utcNow) : 0LL,
+                           lOk ? (loc.tm_year + 1900) : 0, lOk ? (loc.tm_mon + 1) : 0, lOk ? loc.tm_mday : 0,
+                           lOk ? loc.tm_hour : 0, lOk ? loc.tm_min : 0, lOk ? loc.tm_sec : 0,
+                           SETTINGS.clockTimezone, timezones::table()[timezones::activeIndex()].name,
+                           SETTINGS.doublePwrBtn, SETTINGS.shortPwrBtn);
+        }
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
       } else if (cmd.startsWith("KEY ")) {
         // CMD:KEY CONFIRM|BACK|HOME|NEXT|PREV: one click, as from a page turner.
@@ -1206,6 +1446,7 @@ void loop() {
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
       (debugWebServer && debugWebServer->isRunning())) {
+    if (userInput) oledController.noteUserActivity();
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
@@ -1237,18 +1478,14 @@ void loop() {
     screenshotComboActive = false;
   }
 
+  bool suppressActivityLoop = false;
   if (mappedInputManager.wasPowerReleaseConsumed()) {
     mappedInputManager.resetPowerButtonInput();
-    if (!mappedInputManager.powerSleepRequested()) return;
+    if (!mappedInputManager.powerSleepRequested()) {
+      suppressActivityLoop = true;
+    }
   }
 
-  if (loopStartTime < allowSleepAt && BoardConfig::isPaperMono()) {
-    // The PMIC wake click can arrive after setup. Drop it before it can outlast the sleep guard.
-    mappedInputManager.resetPowerButtonInput();
-  } else if (mappedInputManager.powerSleepClick()) {
-    enterDeepSleep();
-    return;
-  }
   const bool powerDoubleClickEnabled =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
 
@@ -1260,74 +1497,124 @@ void loop() {
 #endif
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
+    powerMenu.closeWithoutAction();
     enterDeepSleep(true);
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;
   }
 
-  // With a double-click action and SLEEP, a press still within the click window is a
-  // double-click candidate — let it be released and evaluated above instead
-  // of sleeping on button-down.
-  const bool awaitingClickWindow = powerDoubleClickEnabled &&
-                                   SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP &&
-                                   gpio.getPowerButtonHeldTime() <= PowerButtonClickInput::MAX_CLICK_HOLD_MS;
+  if (!suppressActivityLoop) {
+    if (powerMenu.isOpen()) {
+      bool menuClosed = false;
+      powerMenu.handleInput(mappedInputManager, menuClosed);
+      const auto action = powerMenu.consumeAction();
+      if (action == PowerMenu::Action::Sleep) {
+        oledController.clearOverlayFocus();
+        enterDeepSleep();
+        return;
+      }
+      if (action == PowerMenu::Action::Restart) {
+        performRestart();
+        return;
+      }
+      if (action == PowerMenu::Action::PowerOff) {
+        performPowerOff();
+        return;
+      }
+      if (menuClosed) {
+        activityManager.requestUpdate();
+      }
+      suppressActivityLoop = true;
+    } else {
+      if (loopStartTime < allowSleepAt && BoardConfig::isPaperMono()) {
+        // The PMIC wake click can arrive after setup. Drop it before it can outlast the sleep guard.
+        mappedInputManager.resetPowerButtonInput();
+      } else if (mappedInputManager.powerSleepClick()) {
+        enterDeepSleep();
+        return;
+      }
 
-  if (!awaitingClickWindow && millis() >= allowSleepAt && mappedInputManager.powerSleepRequested()) {
-    // If the screenshot combination is potentially being pressed, don't sleep
-    if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
-      return;
+      // With a double-click action and SLEEP, a press still within the click window is a
+      // double-click candidate — let it be released and evaluated above instead
+      // of sleeping on button-down.
+      const unsigned long heldMs = gpio.getPowerButtonHeldTime();
+      const bool awaitingClickWindow = powerDoubleClickEnabled &&
+                                       SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP &&
+                                       heldMs <= PowerButtonClickInput::MAX_CLICK_HOLD_MS;
+      const bool powerLongPressReady =
+          mappedInputManager.powerSleepRequested() &&
+          (SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP || heldMs >= PowerButtonInput::LONG_PRESS_MS);
+
+      if (!awaitingClickWindow && millis() >= allowSleepAt && powerLongPressReady) {
+        // If the screenshot combination is potentially being pressed, don't open menu
+        if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
+          return;
+        }
+        LOG_DBG("MAIN", "Power button held %lums, opening power menu", heldMs);
+        mappedInputManager.consumePowerGesture();
+        powerMenu.open();
+        suppressActivityLoop = true;
+      }
     }
-    LOG_DBG("MAIN", "Power button held %lums, sleeping", gpio.getPowerButtonHeldTime());
-    enterDeepSleep();
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
-    return;
   }
 
-  // A completed long hold stays consumed even when sleep is temporarily blocked.
-  if (mappedInputManager.wasPowerReleaseConsumed()) return;
+  unsigned long activityDuration = 0;
+  if (suppressActivityLoop) {
+    if (powerMenu.isOpen()) {
+      powerMenu.renderIfNeeded(renderer, display, mappedInputManager);
+    }
+    oledController.tick(renderer, activityManager, activityManager.requiresExclusiveStorageLoop());
+  } else {
+    // A completed long hold stays consumed even when sleep is temporarily blocked.
+    if (mappedInputManager.wasPowerReleaseConsumed()) return;
 
 #if FREEINK_DEVICE_PAPERMONO
-  // Paper Mono reports the PMIC power button as a one-tick click, so the held
-  // path above cannot fire. With the default Ignore action, retain the normal
-  // power-button meaning and shut down; explicit alternate bindings still win.
-  if ((SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP ||
-       SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::IGNORE) &&
-      loopStartTime >= allowSleepAt && mappedInputManager.wasPowerSingleClick()) {
-    enterDeepSleep();
-    return;
-  }
+    // Paper Mono reports the PMIC power button as a one-tick click, so the held
+    // path above cannot fire. With the default Ignore action, retain the normal
+    // power-button meaning and shut down; explicit alternate bindings still win.
+    if ((SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP ||
+         SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::IGNORE) &&
+        loopStartTime >= allowSleepAt && mappedInputManager.wasPowerSingleClick()) {
+      enterDeepSleep();
+      return;
+    }
 #endif
 
-  // Refresh screen when power button is short-pressed with FORCE_REFRESH setting.
-  if (mappedInputManager.homeButtonAction() == HomeButtonAction::ToggleFrontlight) {
-    toggleFrontlight();
-  }
-  if (mappedInputManager.homeButtonAction() == HomeButtonAction::Refresh ||
-      (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH &&
-       mappedInputManager.wasPowerSingleClick())) {
-    LOG_DBG("MAIN", "Manual screen refresh triggered");
-    if (!activityManager.handleForcedRefresh()) {
-      RenderLock lock;
-      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+    // Refresh screen when power button is short-pressed with FORCE_REFRESH setting.
+    if (mappedInputManager.homeButtonAction() == HomeButtonAction::ToggleFrontlight) {
+      toggleFrontlight();
     }
-  }
+    if (mappedInputManager.homeButtonAction() == HomeButtonAction::Rotate180) {
+      applyScreenFlip180(SETTINGS.screenFlip180 == 0, "Button");
+    }
+    if (mappedInputManager.homeButtonAction() == HomeButtonAction::Refresh ||
+        (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH &&
+         mappedInputManager.wasPowerSingleClick())) {
+      LOG_DBG("MAIN", "Manual screen refresh triggered");
+      if (!activityManager.handleForcedRefresh()) {
+        RenderLock lock;
+        renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      }
+    }
 
-  // Refresh the battery icon when USB is plugged or unplugged.
-  // Placed after sleep guards so we never queue a render that won't be processed.
-  // Not while reading: there a repaint is a full page re-render (visible
-  // flash, the AA pass re-running, and a frontlight dip under the refresh
-  // load); the reader's status bar picks the charging state up on the next
-  // page turn instead.
-  if (gpio.wasUsbStateChanged() && !activityManager.isReaderActivity()) {
-    activityManager.requestUpdate();
-  }
+    // Refresh the battery icon when USB is plugged or unplugged.
+    // Placed after sleep guards so we never queue a render that won't be processed.
+    // Not while reading: there a repaint is a full page re-render (visible
+    // flash, the AA pass re-running, and a frontlight dip under the refresh
+    // load); the reader's status bar picks the charging state up on the next
+    // page turn instead.
+    if (gpio.wasUsbStateChanged() && !activityManager.isReaderActivity()) {
+      activityManager.requestUpdate();
+    }
 
-  const unsigned long activityStartTime = millis();
-  activityManager.loop();
-  const unsigned long activityDuration = millis() - activityStartTime;
-  // Time blocked in the activity (e.g. a synchronous download) is not idle
-  // time, so it is not counted toward auto-sleep.
-  lastActivityTime += activityDuration;
+    const unsigned long activityStartTime = millis();
+    activityManager.loop();
+    oledController.tick(renderer, activityManager, false);
+    activityDuration = millis() - activityStartTime;
+    // Time blocked in the activity (e.g. a synchronous download) is not idle
+    // time, so it is not counted toward auto-sleep.
+    lastActivityTime += activityDuration;
+  }
 
   const unsigned long loopDuration = millis() - loopStartTime;
   if (loopDuration > maxLoopDuration) {

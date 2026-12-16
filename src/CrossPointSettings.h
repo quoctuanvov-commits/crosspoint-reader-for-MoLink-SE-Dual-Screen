@@ -31,6 +31,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     QUICK_RESUME = 6,
     TRANSPARENT_CUSTOM = 7,
     COVER_TRANSPARENT = 8,
+    SLEEP_DASHBOARD = 9,
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
@@ -122,7 +123,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Legacy 1.4-and-earlier files stored a 0..3 SMALL/MEDIUM/LARGE/EXTRA_LARGE
   // slot; fromJson() folds that range up (see LEGACY_FONT_SIZE_MAX).
   static constexpr uint8_t LEGACY_FONT_SIZE_MAX = 3;
-  static constexpr uint8_t DEFAULT_FONT_POINT_SIZE = 14;
+  static constexpr uint8_t DEFAULT_FONT_POINT_SIZE = FREEINK_DEVICE_MOLINK_SE ? 18 : 14;
   // Line height as a percent of font size.
   enum LINE_COMPRESSION {
     LINE_SPACING_100 = 0,
@@ -179,6 +180,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_SYNC = 8,
     PWR_READER_MENU = 9,
     PWR_FRONTLIGHT = 10,
+    PWR_ROTATE_180 = 11,
+    PWR_HOME = 12,
     SHORT_PWRBTN_COUNT
   };
 
@@ -207,7 +210,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // UI Theme
-  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4 };
+  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4, DASHBOARD = 5 };
 
   // Image rendering in EPUB reader. IMAGES_DISPLAY_BW lays images out like
   // IMAGES_DISPLAY but draws them as a B/W dither, so image pages skip the
@@ -256,10 +259,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // Sleep screen settings
-  uint8_t sleepScreen = DARK;
+  uint8_t sleepScreen = FREEINK_DEVICE_MOLINK_SE ? CUSTOM : DARK;
   // Night mode: inverted output polarity, applied to every activity per
   // render by ActivityManager. The sleep screen opts out itself.
   uint8_t screenInverted = 0;
+  // Hardware 180-degree panel flip (with Up/Down button swap) for opposite-hand use.
+  uint8_t screenFlip180 = 0;
   // Sleep screen cover mode settings
   uint8_t sleepScreenCoverMode = FIT;
   // Sleep screen cover filter
@@ -277,7 +282,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // LEGACY, kept for migration only: quarter-hour UTC offset biased by 48
   // (48 = UTC+0). Superseded by clockTimezone; read once by
   // timezones::activeIndex() when clockTimezone is unset.
-  uint8_t clockUtcOffsetQ = 48;
+  uint8_t clockUtcOffsetQ = FREEINK_DEVICE_MOLINK_SE ? 76 : 48;
   // Clock display format: 0 = 24-hour, 1 = 12-hour
   uint8_t clockFormat = 0;
   // Index into the timezone table (src/util/Timezones.cpp, append-only).
@@ -306,6 +311,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Power double click (see hasPowerDoubleClick()); Ignore disables the
   // single-click delay.
   uint8_t doublePwrBtn = defaultDoublePwrBtn();
+  uint8_t molinkPwrHomeV2 = FREEINK_DEVICE_MOLINK_SE ? 1 : 0;
+  uint8_t molinkSleepGalleryV1 = FREEINK_DEVICE_MOLINK_SE ? 1 : 0;
+  uint8_t molinkSleepGalleryV2 = FREEINK_DEVICE_MOLINK_SE ? 1 : 0;
   uint8_t homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Home);
   uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ToggleFrontlight);
   uint8_t homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::ReaderMenu);
@@ -358,7 +366,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Defaults to Disabled so shortcut-based bookmark toggling remains opt-in.
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;
   // UI Theme
-  uint8_t uiTheme = LYRA;
+  uint8_t uiTheme = FREEINK_DEVICE_MOLINK_SE ? DASHBOARD : LYRA;
   // Sunlight fading compensation
   uint8_t fadingFix = 0;
   // The fading fix compensates the X4/X3 grayscale waveforms; other boards never get it.
@@ -409,6 +417,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t backShortToFileBrowser = 0;
   // Image rendering mode in EPUB reader
   uint8_t imageRendering = IMAGES_DISPLAY;
+  // Auto-rotate 180° mode / status bar / OLED secondary screen
+  enum OLED_MODE { OLED_FULL = 0, OLED_HOME_ONLY = 1, OLED_OFF = 2, OLED_MODE_COUNT };
+  uint8_t oledMode = OLED_FULL;
+  // Auto-rotate 180° when turned upside down (accelerometer-based, never landscape)
+  uint8_t autoFlip180 = FREEINK_DEVICE_MOLINK_SE ? 1 : 0;
   // Tilt-based page turning (X3 only — requires QMI8658 IMU)
   uint8_t tiltPageTurn = TILT_OFF;
   // Master reader-touch toggle on boards with a touch controller.
@@ -467,7 +480,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Frontlight toggle where it shipped enabled; off elsewhere, so a single
   // click has no double-click wait unless the user picks an action.
   static uint8_t defaultDoublePwrBtn() {
-    return (BoardConfig::isX4Pro() || BoardConfig::isEegoA4()) ? PWR_FRONTLIGHT : IGNORE;
+    return (FREEINK_DEVICE_MOLINK_SE || BoardConfig::isMolinkSe())     ? PWR_HOME
+           : (BoardConfig::isX4Pro() || BoardConfig::isEegoA4())       ? PWR_FRONTLIGHT
+                                                                       : IGNORE;
   }
   uint16_t getPowerButtonDuration() const {
     if (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) return 10;

@@ -13,29 +13,38 @@ bool HalTiltSensor::readGyro(float& gx, float& gy, float& gz) const {
   return true;
 }
 
+bool HalTiltSensor::readAcceleration(float& ax, float& ay, float& az) const {
+  Imu::Sample sample;
+  if (!_sdkImu.read(sample)) return false;
+  ax = sample.ax;
+  ay = sample.ay;
+  az = sample.az;
+  return true;
+}
+
 void HalTiltSensor::begin() {
   if (!_sdkImu.begin()) {
     LOG_ERR("GYR", "SDK IMU not found");
     return;
   }
-  // begin() leaves the sensors sampling; stand them by until tilt page turn
-  // actually wakes them, so a disabled IMU doesn't drain the battery.
+  _hasAccel = true;
+  // Wait one sample interval on boot so the very first wake/auto-flip check has valid data
+  _available = _sdkImu.hasGyroscope();
   if (!_sdkImu.sleep()) {
     LOG_ERR("GYR", "IMU standby failed");
   }
-  // Tilt detection reads the gyro; accelerometer-only parts (SC7A20H) can't drive it.
-  _available = _sdkImu.hasGyroscope();
-  if (!_available) {
-    LOG_INF("GYR", "IMU has no gyroscope");
-    return;
-  }
   _initMs = millis();
   _lastPollMs = millis();
+  _lastFlipPollMs = millis();
+  if (!_available) {
+    LOG_INF("GYR", "SDK accelerometer initialized (no gyro)");
+    return;
+  }
   LOG_INF("GYR", "SDK IMU initialized");
 }
 
 bool HalTiltSensor::wake() {
-  if (!_available) {
+  if (!_available && !_hasAccel) {
     return false;
   }
 
@@ -46,13 +55,14 @@ bool HalTiltSensor::wake() {
 
   _lastPollMs = millis();
   _lastTiltMs = millis();
+  _lastFlipPollMs = millis();
   _wakeMs = millis();
   _isAwake = true;
   return true;
 }
 
 bool HalTiltSensor::deepSleep() {
-  if (!_available) {
+  if (!_available && !_hasAccel) {
     return false;
   }
 
@@ -63,8 +73,74 @@ bool HalTiltSensor::deepSleep() {
 
   clearPendingEvents();
   _inTilt = false;
+  _flipCandidate = -1;
   _isAwake = false;
   return true;
+}
+
+bool HalTiltSensor::pollAutoFlip180(const bool enabled, const bool currentFlipped, bool& nextFlipped) {
+  if (!_hasAccel) return false;
+  if (!enabled) {
+    _flipCandidate = -1;
+    if (_isAwake && !_available) {
+      deepSleep();
+    }
+    return false;
+  }
+
+  if (!_isAwake) {
+    wake();
+    return false;
+  }
+
+  const unsigned long now = millis();
+  if ((now - _wakeMs) < WAKE_STABILIZE_MS || (now - _lastFlipPollMs) < AUTO_FLIP_POLL_MS) {
+    return false;
+  }
+  _lastFlipPollMs = now;
+
+  float ax = 0, ay = 0, az = 0;
+  if (!readAcceleration(ax, ay, az)) {
+    return false;
+  }
+
+  if (!_loggedSample) {
+    _loggedSample = true;
+    LOG_INF("IMU", "Accel baseline: ax=%.2f ay=%.2f az=%.2f", ax, ay, az);
+  }
+
+  // Only detect portrait (0° vs 180°). Ignore flat-on-table (|az| large) and landscape tilts.
+  const float magSq = ax * ax + ay * ay + az * az;
+  if (magSq < 0.42f || magSq > 2.10f) return false;
+  if (fabsf(az) > 0.88f) return false;
+
+  // Vertical edge axis vs horizontal edge axis (requires strong upright/inverted dominance)
+  const float verticalG = ay;
+  if (fabsf(verticalG) < 0.50f || fabsf(verticalG) < fabsf(ax) * 1.15f) {
+    _flipCandidate = -1;
+    return false;
+  }
+
+  // Standard ST/SC7 upright frame: bottom edge points down => ay < 0 when upright, ay > 0 when 180° flipped.
+  const bool wantFlipped = verticalG > 0.50f;
+  if (wantFlipped == currentFlipped) {
+    _flipCandidate = -1;
+    return false;
+  }
+
+  const int8_t candidate = wantFlipped ? 1 : 0;
+  if (_flipCandidate != candidate) {
+    _flipCandidate = candidate;
+    _flipCandidateSinceMs = now;
+    return false;
+  }
+
+  if ((now - _flipCandidateSinceMs) >= AUTO_FLIP_HOLD_MS) {
+    _flipCandidate = -1;
+    nextFlipped = wantFlipped;
+    return true;
+  }
+  return false;
 }
 
 void HalTiltSensor::update(const uint8_t mode, const uint8_t orientation, const bool inReader) {

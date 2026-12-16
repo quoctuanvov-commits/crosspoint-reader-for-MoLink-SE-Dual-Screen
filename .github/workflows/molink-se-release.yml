@@ -1,0 +1,134 @@
+name: Molink SE Release
+
+on:
+  push:
+    tags:
+      - 'molink-se-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. molink-se-v0.1)'
+        required: true
+        default: 'molink-se-v0.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Install PlatformIO Core
+        run: |
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+      - name: Install PlatformIO packages for molink_se
+        run: |
+          set -euo pipefail
+          pio pkg install -e molink_se
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
+
+      - name: Build molink_se firmware
+        run: pio run -e molink_se -j"$(nproc)"
+
+      - name: Package release binaries
+        env:
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          VER="${TAG_NAME#molink-se-}"
+          mkdir -p dist
+          cp .pio/build/molink_se/firmware.bin "dist/crosspoint-molink-se-${VER}.bin"
+          cp .pio/build/molink_se/firmware.factory.bin "dist/crosspoint-molink-se-${VER}.factory.bin"
+          ls -lh dist/
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${TAG_NAME#molink-se-}"
+          FACTORY_BIN="dist/crosspoint-molink-se-${VER}.factory.bin"
+          APP_BIN="dist/crosspoint-molink-se-${VER}.bin"
+
+          cat <<EOF > /tmp/release_notes.md
+          Open-source CrossPoint Reader firmware for **MoLink SE Dual Screen** (\`墨龄 SE 双屏版\`).
+          *Unofficial community project — not affiliated with or endorsed by MoLink (MoLing) Project.*
+
+          ### Supported Hardware ONLY
+          - **Device**: **MoLink SE Dual Screen** (\`ESP32-S3-N16R8\`, 16 MB Quad Flash, 8 MB OPI PSRAM)
+          - **Main E-Ink**: \`4.26"\` \`800×480\` \`SSD1677\` (\`SCLK=11, MOSI=12, CS=10, DC=9, RST=8, BUSY=7\`)
+          - **Secondary OLED**: \`256×64\` \`SSD1362\` (\`SCLK=14, MOSI=13, CS=17, DC=15, RST=16\`)
+          - **Buttons & Peripherals**: 3 side keys (\`UP=2, MID/CONFIRM=0, DOWN=1\`), \`POWER=4\`, 4-bit SDMMC, \`BQ25890\`, \`PCF8563\`, \`LIS2DH12\`
+          - **Built-in Fonts**: Open-license \`Noto Sans\` (SIL OFL) & \`Ubuntu\` (UFL) with Vietnamese support — add any custom \`.ttf\`/\`.otf\`/\`.ttc\`/\`.cpfont\` font to \`/fonts/\` or \`/.fonts/\` on your SD card (see \`README.md\`).
+
+          > [!CAUTION]
+          > **Do NOT flash onto MoLink Standard (single-screen without OLED), other unknown board revisions, or Xteink devices.** Incompatible pinouts will leave the display blank or buttons unresponsive.
+
+          ---
+
+          ### Flashing Instructions
+
+          1. **Back up stock 16 MB flash first** (no official stock download link exists):
+             \`\`\`bash
+             esptool --chip esp32s3 --baud 921600 read-flash 0x0 0x1000000 molink_se_stock_16mb_backup.bin
+             \`\`\`
+          2. **First install from stock firmware** — MUST use **\`.factory.bin\`** at offset **\`0x0\`**:
+             \`\`\`bash
+             esptool --chip esp32s3 --baud 921600 write-flash 0x0 crosspoint-molink-se-${VER}.factory.bin
+             \`\`\`
+             - Do **not** flash the app-only \`.bin\` at \`0x0\` (missing bootloader & partition table — won't boot).
+             - Flashing app-only \`.bin\` at \`0x10000\` over stock can still boot back into stock if stock \`otadata\` (\`0xe000\`) pointed to \`app1\`.
+             - **Bootloader tip**: if the USB serial port fails to connect, hold the **Middle / Confirm (\`GPIO0\`)** button while plugging in USB-C or tapping reset/power.
+          3. **Upgrading from an earlier CrossPoint MoLink SE build**:
+             - **Wi-Fi OTA**: \`Settings → System → Check for updates\`
+             - **SD Card**: copy \`crosspoint-molink-se-${VER}.bin\` to your microSD card and run \`Settings → System → SD Firmware Update\`
+             - **USB app-only**: \`esptool --chip esp32s3 --baud 921600 write-flash 0x10000 crosspoint-molink-se-${VER}.bin\`
+
+          ---
+
+          ### Files Included
+          - \`crosspoint-molink-se-${VER}.factory.bin\` — **Full image (flash at \`0x0\`)** for clean / first-time installs from stock firmware.
+          - \`crosspoint-molink-se-${VER}.bin\` — **App-only image (flash at \`0x10000\`, SD Update, or OTA)** for upgrading an existing CrossPoint install.
+          EOF
+
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            for old_asset in $(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'); do
+              if [[ "$old_asset" != "crosspoint-molink-se-${VER}.factory.bin" && "$old_asset" != "crosspoint-molink-se-${VER}.bin" ]]; then
+                gh release delete-asset "$TAG_NAME" "$old_asset" --repo "$GITHUB_REPOSITORY" --yes || true
+              fi
+            done
+            gh release edit "$TAG_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "CrossPoint MoLink SE Dual Screen ${VER}" \
+              --notes-file /tmp/release_notes.md
+            gh release upload "$TAG_NAME" "$FACTORY_BIN" "$APP_BIN" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG_NAME" "$FACTORY_BIN" "$APP_BIN" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "CrossPoint MoLink SE Dual Screen ${VER}" \
+              --notes-file /tmp/release_notes.md
+          fi

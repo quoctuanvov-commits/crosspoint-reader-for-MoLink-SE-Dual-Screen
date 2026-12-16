@@ -40,6 +40,7 @@
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "util/OledStatusController.h"
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
@@ -103,30 +104,21 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
 
 // Device-only action rows added per section, beyond the shared list.
 constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
-}  // namespace
 
-void SettingsActivity::rebuildSettings() {
-  // Pick up any fonts uploaded/deleted over the web server since the last
-  // reader activity ran — otherwise the font-family picker shows stale list.
-  sdFontSystem.refreshIfDirty();
+void collectSectionSettings(SettingsSection section, ControlsGroup controlsGroup, const SdCardFontRegistry* registry,
+                            const std::vector<DictionaryEntry>* dictionaries, std::vector<SettingInfo>& out) {
+  auto all = getSettingsList(registry, dictionaries);
 
-  // Rescan /dictionaries on every rebuild to pick up dictionaries copied to the
-  // SD card since the last visit. Only the Reader section shows the row.
-  std::vector<DictionaryEntry> dictionaries;
-  if (section == SettingsSection::Reader) DictionaryRegistry::discover(dictionaries);
-
-  auto all = getSettingsList(&sdFontSystem.registry(), &dictionaries);
-
-  const auto include = [this](const SettingInfo& setting) {
+  const auto include = [section, controlsGroup](const SettingInfo& setting) {
     return sectionFor(setting) == section && showOnDevice(setting) &&
            (section != SettingsSection::Controls || belongsToControlsGroup(setting, controlsGroup));
   };
   const size_t count = std::count_if(all.begin(), all.end(), include);
-  settings.clear();
-  settings.reserve(count + EXTRA_ROWS_PER_SECTION);
+  out.clear();
+  out.reserve(count + EXTRA_ROWS_PER_SECTION);
 
-  const auto addAction = [this](SettingsSection target, StrId name, SettingAction action) {
-    if (target == section) settings.push_back(SettingInfo::Action(name, action));
+  const auto addAction = [section, &out](SettingsSection target, StrId name, SettingAction action) {
+    if (target == section) out.push_back(SettingInfo::Action(name, action));
   };
 
   // Language leads so a user stuck in an unfamiliar language finds it first.
@@ -168,16 +160,16 @@ void SettingsActivity::rebuildSettings() {
       setting.nameId = StrId::STR_PAGE_TURN_LONG_PRESS;
     }
     const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
-    settings.push_back(std::move(setting));
+    out.push_back(std::move(setting));
     if (isUiTheme) addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
   }
 
   if (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Front) {
     for (const char* key : {"longPressButtonBehavior", "longPressMenuFunction"}) {
-      const auto row = std::find_if(settings.begin(), settings.end(), [key](const SettingInfo& setting) {
+      const auto row = std::find_if(out.begin(), out.end(), [key](const SettingInfo& setting) {
         return setting.key && std::strcmp(setting.key, key) == 0;
       });
-      if (row != settings.end()) std::rotate(row, row + 1, settings.end());
+      if (row != out.end()) std::rotate(row, row + 1, out.end());
     }
   }
 
@@ -213,7 +205,37 @@ void SettingsActivity::rebuildSettings() {
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
+}
+}  // namespace
+
+void SettingsActivity::rebuildSettings() {
+  // Pick up any fonts uploaded/deleted over the web server since the last
+  // reader activity ran — otherwise the font-family picker shows stale list.
+  sdFontSystem.refreshIfDirty();
+
+  // Rescan /dictionaries on every rebuild to pick up dictionaries copied to the
+  // SD card since the last visit. Only the Reader section shows the row.
+  std::vector<DictionaryEntry> dictionaries;
+  if (section == SettingsSection::Reader) DictionaryRegistry::discover(dictionaries);
+
+  collectSectionSettings(section, controlsGroup, &sdFontSystem.registry(), &dictionaries, settings);
   rebuildRowItems();
+  syncOledPreview();
+}
+
+std::string SettingsActivity::sectionPreviewSummary(const SettingsSection section, const ControlsGroup controlsGroup,
+                                                    size_t* outCount) {
+  std::vector<SettingInfo> items;
+  collectSectionSettings(section, controlsGroup, nullptr, nullptr, items);
+  if (outCount) *outCount = items.size();
+  std::string out;
+  for (size_t i = 0; i < items.size(); ++i) {
+    const char* lbl = I18N.get(items[i].nameId);
+    if (!lbl || lbl[0] == '\0') continue;
+    if (!out.empty()) out += " · ";
+    out += lbl;
+  }
+  return out;
 }
 
 SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -229,6 +251,73 @@ void SettingsActivity::onEnter() {
   syncQuickResumeTimeoutForSleepScreen(/*sleepScreenChanged=*/true, /*quickResumeTimeoutChanged=*/false);
 
   rebuildSettings();
+}
+
+void SettingsActivity::onExit() {
+  oledController.clearOverlayFocus();
+  UiListActivity::onExit();
+}
+
+void SettingsActivity::loop() {
+  UiListActivity::loop();
+  syncOledPreview();
+}
+
+void SettingsActivity::syncOledPreview() const {
+  if (optionPopup.isActive()) {
+    const int idx = optionPopup.selected();
+    const int cnt = optionPopup.optionCount();
+    if (idx >= 0 && idx < cnt) {
+      oledController.setOverlayFocus(headerTitle(), optionPopup.optionLabel(idx), static_cast<uint8_t>(idx),
+                                     static_cast<uint8_t>(cnt));
+    }
+    return;
+  }
+  oledController.clearOverlayFocus();
+
+  const int idx = nav.selected;
+  if (idx < 0 || idx >= static_cast<int>(settings.size())) return;
+  const auto& setting = settings[idx];
+  const std::string label = I18N.get(setting.nameId);
+
+  if (setting.type == SettingType::ACTION) {
+    ControlsGroup childGroup = ControlsGroup::Root;
+    bool hasSubGroup = false;
+    switch (setting.action) {
+      case SettingAction::ControlsPower:
+        childGroup = ControlsGroup::Power;
+        hasSubGroup = true;
+        break;
+      case SettingAction::ControlsFront:
+        childGroup = ControlsGroup::Front;
+        hasSubGroup = true;
+        break;
+      case SettingAction::ControlsSide:
+        childGroup = ControlsGroup::Side;
+        hasSubGroup = true;
+        break;
+      case SettingAction::ControlsTouch:
+        childGroup = ControlsGroup::Touch;
+        hasSubGroup = true;
+        break;
+      default:
+        break;
+    }
+    if (hasSubGroup) {
+      size_t subCount = 0;
+      const std::string sub = sectionPreviewSummary(SettingsSection::Controls, childGroup, &subCount);
+      char tag[24];
+      snprintf(tag, sizeof(tag), "%u mục", static_cast<unsigned>(subCount));
+      oledController.setMenuPreview(label.c_str(), sub.c_str(), static_cast<uint8_t>(idx),
+                                    static_cast<uint8_t>(settings.size()), tag);
+      return;
+    }
+  }
+
+  const std::string val = settingValueText(setting);
+  const std::string detail = val.empty() ? label : (label + ": " + val);
+  oledController.setMenuPreview(headerTitle(), detail.c_str(), static_cast<uint8_t>(idx),
+                                static_cast<uint8_t>(settings.size()), tr(STR_SETTINGS_TITLE));
 }
 
 // Rebuilds rowValues_/rowItems_ (label + actionValue) for settings.

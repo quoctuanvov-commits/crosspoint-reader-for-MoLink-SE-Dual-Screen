@@ -94,6 +94,10 @@ void HalDisplay::setInverted(bool inverted) { einkDisplay.setInverted(inverted);
 
 bool HalDisplay::isInverted() const { return einkDisplay.isInverted(); }
 
+void HalDisplay::setFlipped180(bool flipped) { einkDisplay.setFlipped180(flipped); }
+
+bool HalDisplay::isFlipped180() const { return einkDisplay.isFlipped180(); }
+
 void HalDisplay::deepSleep() { einkDisplay.deepSleep(); }
 
 void HalDisplay::controllerIdle() { einkDisplay.controllerIdle(); }

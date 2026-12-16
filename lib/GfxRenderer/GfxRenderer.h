@@ -432,6 +432,9 @@ class GfxRenderer {
  public:
   int getFontAscenderSize(int fontId) const;
   int getLineHeight(int fontId) const;
+  /// Compute the top Y coordinate that vertically centers an icon of \p iconHeight
+  /// pixels against digit glyphs of \p fontId drawn at \p textY.
+  int centerIconYToDigits(int fontId, int textY, int iconHeight, int fallbackY) const;
   // Explicit line spacing scales font size; the one-argument form returns font metrics.
   int getLineHeight(int fontId, float compression) const;
   std::string truncatedText(int fontId, const char* text, int maxWidth,

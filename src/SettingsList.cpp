@@ -20,6 +20,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     values[CrossPointSettings::QUICK_RESUME] = StrId::STR_QUICK_RESUME;
     values[CrossPointSettings::TRANSPARENT_CUSTOM] = StrId::STR_TRANSPARENT;
     values[CrossPointSettings::COVER_TRANSPARENT] = StrId::STR_COVER_TRANSPARENT;
+    values[CrossPointSettings::SLEEP_DASHBOARD] = StrId::STR_THEME_DASHBOARD;
     return values;
   }();
   static constexpr auto STATUS_BAR_CLOCK_VALUES = [] {
@@ -50,6 +51,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                           StrId::STR_PAGES_30, StrId::STR_NEVER},
                          "refreshFrequency", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme, homeThemeValues(), "uiTheme",
+                         StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_SUB_OLED, &CrossPointSettings::oledMode,
+                         {StrId::STR_OLED_FULL, StrId::STR_OLED_HOME_ONLY, StrId::STR_STATE_OFF}, "oledMode",
                          StrId::STR_CAT_DISPLAY));
   if (!BoardConfig::hasTouch()) {
     auto fadingFix = SettingInfo::Toggle(StrId::STR_SUNLIGHT_FADING_FIX, &CrossPointSettings::fadingFix, "fadingFix",
@@ -192,7 +196,9 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(buildLongPressMenuSetting());
   if (CrossPointSettings::hasPowerDoubleClick()) emit(buildDoublePowerButtonSetting());
   emit(buildShortPowerButtonSetting());
-  // Always persisted; isHiddenOnDevice() hides it when the IMU probe fails.
+  // Always persisted; isHiddenOnDevice() hides it when the accelerometer/IMU probe fails.
+  emit(SettingInfo::Toggle(StrId::STR_AUTO_FLIP_180, &CrossPointSettings::autoFlip180, "autoFlip180",
+                           StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Enum(StrId::STR_TILT_PAGE_TURN, &CrossPointSettings::tiltPageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "tiltPageTurn",
                          StrId::STR_CAT_CONTROLS));

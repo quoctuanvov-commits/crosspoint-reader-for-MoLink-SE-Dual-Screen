@@ -2662,6 +2662,19 @@ int GfxRenderer::getFontAscenderSize(const int fontId) const {
   return fontIt->second.getData(EpdFontFamily::REGULAR)->ascender;
 }
 
+int GfxRenderer::centerIconYToDigits(const int fontId, const int textY, const int iconHeight,
+                                     const int fallbackY) const {
+  const auto fontIt = fontMap.find(fontId);
+  if (fontIt == fontMap.end()) {
+    return fallbackY;
+  }
+  if (const auto glyph = fontIt->second.getGlyph('0', EpdFontFamily::REGULAR)) {
+    const int inkTop = fontIt->second.getData(EpdFontFamily::REGULAR)->ascender - static_cast<int>(glyph->top);
+    return textY + inkTop + (static_cast<int>(glyph->height) - iconHeight) / 2;
+  }
+  return fallbackY;
+}
+
 int GfxRenderer::getLineHeight(const int fontId) const {
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {

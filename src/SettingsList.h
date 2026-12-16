@@ -256,6 +256,8 @@ inline SettingInfo buildShortPowerButtonSetting() {
 inline std::vector<ShortPowerButtonOption> doublePowerButtonOptions() {
   auto options = shortPowerButtonOptions();
   if (Frontlight.present()) options.push_back({StrId::STR_FRONTLIGHT, CrossPointSettings::PWR_FRONTLIGHT});
+  options.push_back({StrId::STR_ROTATE_180, CrossPointSettings::PWR_ROTATE_180});
+  options.push_back({StrId::STR_HOME_SHORTCUT, CrossPointSettings::PWR_HOME});
   return options;
 }
 
@@ -280,9 +282,10 @@ inline SettingInfo buildDoublePowerButtonSetting() {
 }
 
 inline std::vector<StrId> homeThemeValues() {
-  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
-                                     StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID};
-  const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : std::size(VALUES) - 1;
+  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC,     StrId::STR_THEME_LYRA,
+                                     StrId::STR_THEME_LYRA_EXTENDED, StrId::STR_THEME_ROUNDEDRAFF,
+                                     StrId::STR_THEME_COVER_GRID,  StrId::STR_THEME_DASHBOARD};
+  const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : 4;
   return {VALUES, VALUES + count};
 }
 
@@ -323,6 +326,10 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // must not drop the saved value.
     case StrId::STR_TILT_PAGE_TURN:
       return !halTiltSensor.isAvailable();
+    case StrId::STR_AUTO_FLIP_180:
+      return !halTiltSensor.hasAccelerometer();
+    case StrId::STR_SUB_OLED:
+      return !BoardConfig::hasOled();
     // Clock settings need the RTC, as on the device (ClockSettingsActivity).
     case StrId::STR_CLOCK:
     case StrId::STR_CLOCK_FORMAT:
