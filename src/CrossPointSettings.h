@@ -287,7 +287,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t clockFormat = 0;
   // Index into the timezone table (src/util/Timezones.cpp, append-only).
   // 255 = never chosen; falls back to the legacy UTC offset, then UTC.
-  uint8_t clockTimezone = 255;
+  uint8_t clockTimezone = FREEINK_DEVICE_MOLINK_SE ? 35 : 255;
   // CLOCK_DST_MODE: follow the zone's DST rule, or force it on/off.
   uint8_t clockDst = CLOCK_DST_AUTO;
   // Show the clock opposite the battery in every header band that draws one.
@@ -314,6 +314,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t molinkPwrHomeV2 = FREEINK_DEVICE_MOLINK_SE ? 1 : 0;
   uint8_t molinkSleepGalleryV1 = FREEINK_DEVICE_MOLINK_SE ? 1 : 0;
   uint8_t molinkSleepGalleryV2 = FREEINK_DEVICE_MOLINK_SE ? 1 : 0;
+  uint8_t molinkWelcomeV1 = 0;
   uint8_t homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Home);
   uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ToggleFrontlight);
   uint8_t homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::ReaderMenu);

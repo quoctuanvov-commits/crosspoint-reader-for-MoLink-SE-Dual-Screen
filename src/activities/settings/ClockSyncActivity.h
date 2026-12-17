@@ -7,8 +7,8 @@
 // normal WiFi selection flow first.
 class ClockSyncActivity final : public Activity {
  public:
-  explicit ClockSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("ClockSync", renderer, mappedInput) {}
+  explicit ClockSyncActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool returnToWelcome = false)
+      : Activity("ClockSync", renderer, mappedInput), returnToWelcome(returnToWelcome) {}
 
   void onEnter() override;
   void onExit() override;
@@ -21,6 +21,7 @@ class ClockSyncActivity final : public Activity {
   State state = SYNCING;
   char syncedTime[16] = {0};
   bool shouldTearDownWifiOnExit = false;
+  bool returnToWelcome = false;
 
   void runSync();
   void launchWifiSelection();

@@ -183,8 +183,10 @@ void ActivityManager::loop() {
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
-      // A missing book can pop the reader before it paints over the A4 splash.
-      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
+      // A missing book can pop the reader before it paints over the A4 splash,
+      // and finishing first-boot welcome setup needs a clean transition into Home.
+      const bool cleanHome = (BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity()) ||
+                             (stackActivities.empty() && currentActivity->name == "WelcomeSetup");
       exitActivity(lock);
       pendingAction = PendingAction::None;
 

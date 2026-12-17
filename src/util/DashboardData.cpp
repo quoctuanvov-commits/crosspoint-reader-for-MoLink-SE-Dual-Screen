@@ -225,6 +225,22 @@ DashboardConfig loadConfig(const bool createDefaultsIfMissing) {
   return cfg;
 }
 
+void setCityConfig(const char* city, const double lat, const double lon) {
+  if (!city || city[0] == '\0') return;
+  const DashboardConfig cur = loadConfig(true);
+  JsonDocument doc;
+  doc["city"] = city;
+  doc["lat"] = lat;
+  doc["lon"] = lon;
+  doc["dailyGoalMinutes"] = cur.dailyGoalMinutes;
+  doc["mixClippings"] = cur.mixClippings;
+  HalFile f;
+  if (Storage.openFileForWrite("DASH", CONFIG_PATH, f)) {
+    serializeJsonPretty(doc, f);
+    f.close();
+  }
+}
+
 std::vector<CountdownEvent> loadUpcomingEvents(const int dd, const int mm, const int yyyy, const size_t maxCount) {
   std::vector<CountdownEvent> out;
   if (yyyy < 2000) return out;

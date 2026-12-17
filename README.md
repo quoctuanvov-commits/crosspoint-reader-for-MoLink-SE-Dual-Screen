@@ -24,6 +24,7 @@ Community-built, customizable e-reader firmware — bringing CrossPoint's EPUB/X
 
 ## MoLink SE Dual Screen Highlights
 
+- **First-Boot Welcome & Setup Wizard (`v0.2`)**: greets new users on first startup and walks through Display Language (Tiếng Việt / English / 35 languages), Timezone & Date/Time (offline manual clock editor + Wi-Fi NTP sync), Home Theme, Weather City, Auto-Sleep, 180° Auto-Flip, and OLED mode.
 - **Secondary `SSD1362` OLED HUD**: live clock, Vietnamese Lunar Calendar (`LunarCalendar`), Wi-Fi & Bluetooth page-turner status icons, charging bolt + battery %, focused Home icon preview, Settings sub-menu marquee, and 15-second Reader chapter marquee on book open or chapter change.
 - **Custom Home Dashboard**: reading cover, progress %, speed (`tr/p`), remaining time estimate, Solar + Vietnamese Lunar calendar countdowns, Open-Meteo weather, daily reading goal streak, and quotes.
 - **Built-in Open-License Typography**: ships with SIL OFL `Noto Sans` (reader) and UFL `Ubuntu` (UI), with full Vietnamese and Latin support out of the box. Add any preferred `.ttf`, `.otf`, `.ttc`, or `.cpfont` font to your SD card or bake your own into the ROM.
@@ -106,7 +107,7 @@ esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 read-flash 0x0 0
 Download **`crosspoint-molink-se-v*.factory.bin`** from [GitHub Releases](https://github.com/quoctuanvov-commits/crosspoint-reader-for-MoLink-SE-Dual-Screen/releases) and flash at offset **`0x0`**:
 
 ```bash
-esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x0 crosspoint-molink-se-v0.1.factory.bin
+esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x0 crosspoint-molink-se-v0.2.factory.bin
 ```
 
 > [!WARNING]
@@ -121,7 +122,7 @@ Once CrossPoint for MoLink SE is already running, update via:
 - **SD Card**: copy `crosspoint-molink-se-v*.bin` to your microSD card and select it in **Settings → System → SD Firmware Update**
 - **USB app-only** (writes `0x10000` without wiping NVS):
   ```bash
-  esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10000 crosspoint-molink-se-v0.1.bin
+  esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10000 crosspoint-molink-se-v0.2.bin
   ```
 
 See [MOLINK_SE.md](./MOLINK_SE.md) for SD card customization (`/sleep/`, `/dashboard/*`) and troubleshooting.

@@ -6,6 +6,7 @@ An open-source [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoi
 
 ## Highlights for Molink SE Dual Screen
 
+- **First-Boot Welcome & Setup Wizard (`v0.2`)**: Greets new users on startup and walks through Language, Timezone & Date/Time (offline manual editor + Wi-Fi NTP sync), Home Theme, Weather City, Auto-Sleep, Auto-Flip 180°, and OLED mode.
 - **Secondary `SSD1362` OLED Support**:
   - Fixed `SSD1362` initialization and `0xA6` display-off register conflict, tuned to clean dual-plane mono rendering (`HalOled::presentMonoPlanes`).
   - **Home / Menu / Overlay HUD**: Shows focused Home tile name, Settings sub-menu previews with smooth marquee for long values, and modal Power menu feedback.
@@ -46,7 +47,7 @@ Optional files on your microSD card root:
    ```
 2. **First install from stock firmware**: download **`crosspoint-molink-se-v*.factory.bin`** from [GitHub Releases](https://github.com/quoctuanvov-commits/crosspoint-reader-for-MoLink-SE-Dual-Screen/releases) and flash at **`0x0`**:
    ```bash
-   esptool --chip esp32s3 --baud 921600 write-flash 0x0 crosspoint-molink-se-v0.1.factory.bin
+   esptool --chip esp32s3 --baud 921600 write-flash 0x0 crosspoint-molink-se-v0.2.factory.bin
    ```
    *(If the serial port does not connect, hold the **Middle / Confirm (`GPIO0`)** button while plugging in USB-C or tapping Power/Reset to force ESP32-S3 Download Mode.)*
 3. **Upgrading an existing CrossPoint install**: use **Settings → System → Check for updates** (Wi-Fi OTA), **SD Firmware Update** with `crosspoint-molink-se-v*.bin`, or flash the `.bin` at `0x10000`.

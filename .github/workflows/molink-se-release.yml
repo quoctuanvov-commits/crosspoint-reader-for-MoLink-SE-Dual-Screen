@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. molink-se-v0.1)'
+        description: 'Release tag name (e.g. molink-se-v0.2)'
         required: true
-        default: 'molink-se-v0.1'
+        default: 'molink-se-v0.2'
 
 permissions:
   contents: write
@@ -82,6 +82,11 @@ jobs:
           - **Secondary OLED**: \`256×64\` \`SSD1362\` (\`SCLK=14, MOSI=13, CS=17, DC=15, RST=16\`)
           - **Buttons & Peripherals**: 3 side keys (\`UP=2, MID/CONFIRM=0, DOWN=1\`), \`POWER=4\`, 4-bit SDMMC, \`BQ25890\`, \`PCF8563\`, \`LIS2DH12\`
           - **Built-in Fonts**: Open-license \`Noto Sans\` (SIL OFL) & \`Ubuntu\` (UFL) with Vietnamese support — add any custom \`.ttf\`/\`.otf\`/\`.ttc\`/\`.cpfont\` font to \`/fonts/\` or \`/.fonts/\` on your SD card (see \`README.md\`).
+
+          ### Highlights in v0.2
+          - **First-Boot Welcome & Setup Wizard**: friendly welcome greeting from Vietnam, quick **Language** selection (Tiếng Việt / English / 35 languages), **Timezone & Date/Time** setup (offline manual RTC editor + Wi-Fi NTP sync), and essential preferences (Home theme, Dashboard weather city, Auto-Sleep, 180° Auto-Flip, OLED mode).
+          - **OLED Status Icons**: live Wi-Fi & Bluetooth page-turner status indicators alongside battery, charging bolt, lunar date, and 15s chapter marquee.
+          - **Auto-Sleep Cover Consistency**: auto-sleep timeout cleanly uses your sequential \`/sleep/\` wallpaper gallery (\`quickResume\` disabled by default on upgrade).
 
           > [!CAUTION]
           > **Do NOT flash onto MoLink Standard (single-screen without OLED), other unknown board revisions, or Xteink devices.** Incompatible pinouts will leave the display blank or buttons unresponsive.

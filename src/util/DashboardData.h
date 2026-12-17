@@ -45,6 +45,9 @@ struct Quote {
 // Load dashboard config from /dashboard/config.json (creates sample files once if absent).
 DashboardConfig loadConfig(bool createDefaultsIfMissing = true);
 
+// Update city name and coordinates in /dashboard/config.json while preserving goal/clipping settings.
+void setCityConfig(const char* city, double lat, double lon);
+
 // Load upcoming countdown events (solar & lunar) sorted by daysLeft ascending.
 std::vector<CountdownEvent> loadUpcomingEvents(int dd, int mm, int yyyy, size_t maxCount = 3);
 
