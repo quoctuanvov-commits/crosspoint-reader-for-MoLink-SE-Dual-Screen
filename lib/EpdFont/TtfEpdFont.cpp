@@ -577,7 +577,14 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
         // page-turn pass inks ANY nonzero level, so the 25% start is what
         // gives CJK strokes their full weight; starting at 50% rendered
         // visibly thinner than cpfont.
+#if defined(FREEINK_DEVICE_MOLINK_SE) && FREEINK_DEVICE_MOLINK_SE
+        // MoLink SE tuning for the one-pass text AA path (where levels 1 and 2
+        // share one balanced gray tone): trim faint <30% fringe halos and snap
+        // >=66% core/diacritic pixels to solid black for sharper text.
+        const uint8_t v = a < 76 ? 0 : a < 122 ? 1 : a < 168 ? 2 : 3;
+#else
         const uint8_t v = a < 64 ? 0 : a < 128 ? 1 : a < 192 ? 2 : 3;
+#endif
         dst[i >> 2] |= static_cast<uint8_t>(v << ((3 - (i & 3)) * 2));
       } else if (a >= 128) {
         dst[i >> 3] |= static_cast<uint8_t>(1u << (7 - (i & 7)));
